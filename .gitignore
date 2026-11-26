@@ -44,15 +44,7 @@ Thumbs.db
 
 # dotenv environment variable files
 .env
-.env.local
-.env.test
-.env.test.local
-.env.development
-.env.development.local
-.env.staging
-.env.staging.local
-.env.production
-.env.production.local
+.env.*
 !.env.example
 
 
@@ -81,3 +73,22 @@ docs/.vuepress/dist
 
 # Firebase
 serviceAccountKey.json
+
+# Secrets & keys
+secrets/
+*.pem
+*.key
+
+# Local knowledge graph & uploads
+graphify-out/
+uploads/
+
+# Caches, editor swap & OS
+.eslintcache
+*.swp
+*.swo
+Desktop.ini
+
+# Duplicate lockfiles (repo uses yarn.lock)
+package-lock.json
+pnpm-lock.yaml
