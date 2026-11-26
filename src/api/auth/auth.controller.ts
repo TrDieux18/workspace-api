@@ -1,0 +1,97 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { AuthService } from './auth.service';
+import { HttpStatusCode } from 'axios';
+import { RegisterDto } from './dto/register.dto';
+import { LoginDto } from './dto/login.dto';
+import { RefreshTokenDto } from './dto/refresh-token.dto';
+import { ChangePasswordDto, UpdateProfileDto } from './dto/update-profile.dto';
+import { JwtAuthGuard } from '@/guards/jwt-auth.guard';
+import { CurrentUser } from '@/decorators/current-user.decorator';
+
+@ApiTags('Auth')
+@Controller('auth')
+export class AuthController {
+  constructor(private readonly authService: AuthService) {}
+
+  @Post('register')
+  @HttpCode(HttpStatusCode.Created)
+  @ApiOperation({ summary: 'api/v1/auth/register' })
+  async register(@Body() dto: RegisterDto) {
+    return this.authService.register(dto);
+  }
+
+  @Post('login')
+  @HttpCode(HttpStatusCode.Ok)
+  @ApiOperation({ summary: 'api/v1/auth/login' })
+  async login(@Body() dto: LoginDto) {
+    return this.authService.login(dto);
+  }
+
+  @Post('refresh')
+  @HttpCode(HttpStatusCode.Ok)
+  @ApiOperation({ summary: 'api/v1/auth/refresh' })
+  async refresh(@Body() dto: RefreshTokenDto) {
+    return this.authService.refreshToken(dto);
+  }
+
+  @Post('logout')
+  @HttpCode(HttpStatusCode.Ok)
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'api/v1/auth/logout' })
+  async logout() {
+    return {
+      success: true,
+      message: 'Đăng xuất thành công',
+    };
+  }
+
+  @Get('me')
+  @HttpCode(HttpStatusCode.Ok)
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'api/v1/auth/me' })
+  async getMe(@CurrentUser() user: unknown) {
+    return {
+      success: true,
+      data: user,
+    };
+  }
+
+  @Patch('profile')
+  @HttpCode(HttpStatusCode.Ok)
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'api/v1/auth/profile' })
+  async updateProfile(
+    @CurrentUser('id') userId: string,
+    @Body() dto: UpdateProfileDto,
+  ) {
+    const data = await this.authService.updateProfile(userId, dto);
+    return {
+      success: true,
+      data,
+    };
+  }
+
+  @Patch('change-password')
+  @HttpCode(HttpStatusCode.Ok)
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'api/v1/auth/change-password' })
+  async changePassword(
+    @CurrentUser('id') userId: string,
+    @Body() dto: ChangePasswordDto,
+  ) {
+    return this.authService.changePassword(userId, dto);
+  }
+}

@@ -1,0 +1,749 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// ==========================================
+// 1. ENUMS
+// ==========================================
+
+enum UserRole {
+  SUPERADMIN
+  CNBM
+  TM
+  GV
+}
+
+enum TenantStatus {
+  active
+  inactive
+  pending
+}
+
+enum WorkspaceRole {
+  owner
+  admin
+  member
+}
+
+enum WorkspaceMemberStatus {
+  active
+  pending
+  reject
+}
+
+enum WorkspaceMemberType {
+  normal
+  invite
+  request_join
+}
+
+enum WorkspaceVisibility {
+  public
+  private
+}
+
+enum StageGroupStatus {
+  not_started
+  active
+  done
+  closed
+}
+
+enum SemesterStatus {
+  Ongoing
+  Completed
+  Upcoming
+}
+
+enum ActivityType {
+  task
+  event
+}
+
+enum ActivityPriority {
+  low
+  medium
+  high
+  urgent
+}
+
+enum ActivityStatus {
+  new
+  in_progress
+  completed
+  overdue
+}
+
+enum AssigneeRole {
+  owner
+  collaborator
+  reviewer
+}
+
+enum AssignmentStatus {
+  pending
+  accepted
+  declined
+}
+
+enum ParticipantRole {
+  owner
+  executor
+  participant
+}
+
+enum ParticipantStatus {
+  pending
+  accepted
+  declined
+  joined
+}
+
+enum ReactionType {
+  like
+  love
+  haha
+  wow
+  sad
+  angry
+}
+
+enum DocumentType {
+  FILE
+  LINK
+}
+
+enum DocumentStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum NotificationPreferenceType {
+  task_assigned
+  task_comment
+  task_due
+  workspace_member
+  weekly_newsletter
+  security
+}
+
+// ==========================================
+// 2. IAM & MULTI-TENANCY
+// ==========================================
+
+model Tenant {
+  id         String       @id @default(uuid()) @db.Uuid
+  code       String       @unique @db.VarChar(100)
+  name       String       @db.VarChar(255)
+  address    String?      @db.VarChar(500)
+  status     TenantStatus @default(active)
+  schemaName String       @unique @db.VarChar(100)
+  isDeleted  Boolean      @default(false)
+  ownerId    String?      @unique @db.Uuid
+  createdAt  DateTime     @default(now()) @db.Timestamptz()
+  updatedAt  DateTime     @default(now()) @updatedAt @db.Timestamptz()
+
+  owner User?  @relation("TenantOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  users User[] @relation("TenantUsers")
+
+  @@index([code])
+  @@map("tenants")
+}
+
+model User {
+  id          String    @id @default(uuid()) @db.Uuid
+  tenantId    String?   @db.Uuid
+  name        String    @db.VarChar(255)
+  username    String    @unique @db.VarChar(100)
+  email       String    @unique @db.VarChar(255)
+  password    String?   @db.VarChar(255) // Argon2 hash
+  phone       String?   @db.VarChar(20)
+  dateOfBirth DateTime? @db.Date
+  major       String?   @db.VarChar(100)
+  avatar      String?   @db.VarChar(500)
+  role        UserRole  @default(GV)
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now()) @db.Timestamptz()
+  updatedAt   DateTime  @default(now()) @updatedAt @db.Timestamptz()
+
+  tenant       Tenant?       @relation("TenantUsers", fields: [tenantId], references: [id], onDelete: Cascade)
+  ownedTenant  Tenant?       @relation("TenantOwner")
+  deviceToken  DeviceToken?
+  ownedWorkspaces Workspace[] @relation("WorkspaceOwner")
+  workspaceMembers WorkspaceMember[]
+  activityAssignees ActivityAssignee[]
+  activityFollows   ActivityFollow[]
+  activityParticipants ActivityParticipant[]
+  activityComments  ActivityComment[]
+  commentReactions  ActivityCommentReaction[]
+  activityFeedbacks ActivityFeedback[]
+  activityLogs      ActivityLog[]
+  uploadedFiles     File[]           @relation("UserUploadedFiles")
+  createdDocuments  Document[]       @relation("DocCreatedBy")
+  updatedDocuments  Document[]       @relation("DocUpdatedBy")
+  receivedNotifications Notification[] @relation("NotificationRecipient")
+  notificationPreferences NotificationPreference[]
+
+  @@index([email])
+  @@index([role])
+  @@map("users")
+}
+
+model DeviceToken {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @unique @db.Uuid
+  tokens     Json     @default("[]")
+  deviceInfo String?  @db.VarChar(255)
+  createdAt  DateTime @default(now()) @db.Timestamptz()
+  updatedAt  DateTime @default(now()) @updatedAt @db.Timestamptz()
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("device_tokens")
+}
+
+// ==========================================
+// 3. WORKSPACES & COLLABORATION
+// ==========================================
+
+model Workspace {
+  id          String              @id @default(uuid()) @db.Uuid
+  name        String              @db.VarChar(255)
+  description String?             @db.Text
+  visibility  WorkspaceVisibility @default(private)
+  avatars     String?             @db.VarChar(255)
+  inviteCode  String?             @unique @db.VarChar(32)
+  ownerId     String              @db.Uuid
+  createdAt   DateTime            @default(now()) @db.Timestamptz()
+  updatedAt   DateTime            @default(now()) @updatedAt @db.Timestamptz()
+
+  owner        User                   @relation("WorkspaceOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  members      WorkspaceMember[]
+  viewSettings WorkspaceViewSetting?
+  stages       Stage[]
+  activities   Activity[]
+  files        File[]
+  documentFolders DocumentFolder[]
+
+  @@index([name])
+  @@index([visibility])
+  @@map("workspaces")
+}
+
+model WorkspaceMember {
+  id          String                @id @default(uuid()) @db.Uuid
+  workspaceId String                @db.Uuid
+  userId      String                @db.Uuid
+  role        WorkspaceRole         @default(member)
+  status      WorkspaceMemberStatus @default(pending)
+  type        WorkspaceMemberType   @default(normal)
+  createdAt   DateTime              @default(now()) @db.Timestamptz()
+  updatedAt   DateTime              @default(now()) @updatedAt @db.Timestamptz()
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  notifications Notification[]
+
+  @@unique([workspaceId, userId])
+  @@index([workspaceId])
+  @@index([userId])
+  @@index([status])
+  @@map("workspace_members")
+}
+
+model WorkspaceViewSetting {
+  id                  String   @id @default(uuid()) @db.Uuid
+  workspaceId         String   @unique @db.Uuid
+  cardSize            String   @default("medium") @db.VarChar(50)
+  stackFields         Boolean  @default(false)
+  showEmptyFields     Boolean  @default(false)
+  fields              Json     @default("{\"shown\":[\"name\"],\"popular\":[\"description\",\"status\"],\"hidden\":[\"assignees\",\"dueDate\",\"priority\"]}")
+  maxVisibleAssignees Int      @default(3)
+  additionalSettings  Json?
+  createdAt           DateTime @default(now()) @db.Timestamptz()
+  updatedAt           DateTime @default(now()) @updatedAt @db.Timestamptz()
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@map("workspace_view_settings")
+}
+
+// ==========================================
+// 4. SEMESTER & PIPELINE STAGES
+// ==========================================
+
+model Semester {
+  id          String         @id @default(uuid()) @db.Uuid
+  name        String         @db.VarChar(255)
+  startDate   DateTime       @db.Timestamptz()
+  endDate     DateTime       @db.Timestamptz()
+  description String?        @db.Text
+  status      SemesterStatus @default(Upcoming)
+  year        Int
+  createdAt   DateTime       @default(now()) @db.Timestamptz()
+  updatedAt   DateTime       @default(now()) @updatedAt @db.Timestamptz()
+
+  blocks     SemesterBlock[]
+  activities Activity[]
+
+  @@map("semesters")
+}
+
+model SemesterBlock {
+  id         String @id @default(uuid()) @db.Uuid
+  name       String @db.VarChar(255)
+  semesterId String @db.Uuid
+
+  semester Semester @relation(fields: [semesterId], references: [id], onDelete: Cascade)
+
+  @@index([semesterId])
+  @@map("semester_blocks")
+}
+
+model Stage {
+  id            String           @id @default(uuid()) @db.Uuid
+  workspaceId   String           @db.Uuid
+  title         String           @db.VarChar(255)
+  position      Int              @default(0)
+  color         String?          @db.VarChar(20)
+  stageGroup    StageGroupStatus @default(active)
+  isBuiltIn     Boolean          @default(false)
+  groupPosition Int              @default(0)
+  isCompleted   Boolean          @default(false)
+  isOverdue     Boolean          @default(false)
+  createdAt     DateTime         @default(now()) @db.Timestamptz()
+  updatedAt     DateTime         @default(now()) @updatedAt @db.Timestamptz()
+
+  workspace  Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  activities Activity[]
+
+  @@index([workspaceId, stageGroup])
+  @@index([position])
+  @@map("stages")
+}
+
+model ExamSchedule {
+  id          String   @id @default(uuid()) @db.Uuid
+  examDate    DateTime @db.Date
+  examSession Int
+  building    String?  @db.VarChar(100)
+  campus      String?  @db.VarChar(100)
+  room        String?  @db.VarChar(100)
+  subjectCode String?  @db.VarChar(50)
+  sessionCode String?  @db.VarChar(50)
+  examType    String?  @db.VarChar(100)
+  className   String?  @db.VarChar(100)
+  lecturer    String?  @db.VarChar(100)
+  department  String?  @db.VarChar(100)
+  examiner1   String?  @db.VarChar(100)
+  examiner2   String?  @db.VarChar(100)
+  createdAt   DateTime @default(now()) @db.Timestamptz()
+  updatedAt   DateTime @default(now()) @updatedAt @db.Timestamptz()
+
+  @@index([examDate])
+  @@index([subjectCode])
+  @@map("exam_schedules")
+}
+
+// ==========================================
+// 5. CORE CRM: ACTIVITIES DOMAIN
+// ==========================================
+
+model ActivityCategory {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique @db.VarChar(100)
+  description String?  @db.VarChar(255)
+  createdAt   DateTime @default(now()) @db.Timestamptz()
+  updatedAt   DateTime @default(now()) @updatedAt @db.Timestamptz()
+
+  activities Activity[]
+
+  @@map("activity_categories")
+}
+
+model Activity {
+  id              String            @id @default(uuid()) @db.Uuid
+  workspaceId     String            @db.Uuid
+  stageId         String?           @db.Uuid
+  categoryId      String?           @db.Uuid
+  semesterId      String?           @db.Uuid
+  parentId        String?           @db.Uuid
+  name            String            @db.VarChar(255)
+  type            ActivityType
+  description     String?           @db.Text
+  priority        ActivityPriority? @default(medium)
+  status          ActivityStatus    @default(new)
+  startTime       DateTime?         @db.Timestamptz()
+  endTime         DateTime?         @db.Timestamptz()
+  location        String?           @db.VarChar(255)
+  onlineLink      String?           @db.VarChar(500)
+  mandatory       Boolean           @default(false)
+  estimateTime    Int? // Tính theo phút
+  position        Int               @default(0)
+  instructorCount Int?
+  studentCount    Int?
+  createdAt       DateTime          @default(now()) @db.Timestamptz()
+  updatedAt       DateTime          @default(now()) @updatedAt @db.Timestamptz()
+
+  workspace    Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  stage        Stage?                @relation(fields: [stageId], references: [id], onDelete: SetNull)
+  category     ActivityCategory?     @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  semester     Semester?             @relation(fields: [semesterId], references: [id], onDelete: SetNull)
+  parent       Activity?             @relation("SubActivities", fields: [parentId], references: [id], onDelete: Cascade)
+  subTasks     Activity[]            @relation("SubActivities")
+  assignees    ActivityAssignee[]
+  followers    ActivityFollow[]
+  participants ActivityParticipant[]
+  checklists   ActivityChecklist[]
+  comments     ActivityComment[]
+  feedbacks    ActivityFeedback[]
+  eventFeedbacks EventFeedback[]
+  files        ActivityFile[]
+  links        ActivityLink[]
+  logs         ActivityLog[]
+
+  @@index([workspaceId])
+  @@index([stageId])
+  @@index([status])
+  @@index([semesterId])
+  @@index([type])
+  @@map("activities")
+}
+
+model ActivityAssignee {
+  id         String           @id @default(uuid()) @db.Uuid
+  activityId String           @db.Uuid
+  userId     String           @db.Uuid
+  role       AssigneeRole     @default(collaborator)
+  status     AssignmentStatus @default(pending)
+  assignedAt DateTime?        @db.Timestamptz()
+  assignedBy String?          @db.Uuid
+  note       String?          @db.Text
+  createdAt  DateTime         @default(now()) @db.Timestamptz()
+  updatedAt  DateTime         @default(now()) @updatedAt @db.Timestamptz()
+
+  activity Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([activityId, userId])
+  @@index([activityId])
+  @@index([userId])
+  @@map("activity_assignees")
+}
+
+model ActivityFollow {
+  id         String   @id @default(uuid()) @db.Uuid
+  activityId String   @db.Uuid
+  userId     String   @db.Uuid
+  createdAt  DateTime @default(now()) @db.Timestamptz()
+  updatedAt  DateTime @default(now()) @updatedAt @db.Timestamptz()
+
+  activity Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([activityId, userId])
+  @@index([activityId])
+  @@index([userId])
+  @@map("activity_follows")
+}
+
+model ActivityParticipant {
+  id         String            @id @default(uuid()) @db.Uuid
+  activityId String            @db.Uuid
+  userId     String            @db.Uuid
+  role       ParticipantRole   @default(participant)
+  status     ParticipantStatus @default(pending)
+  createdAt  DateTime          @default(now()) @db.Timestamptz()
+  updatedAt  DateTime          @default(now()) @updatedAt @db.Timestamptz()
+
+  activity Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([activityId, userId])
+  @@index([activityId])
+  @@index([userId])
+  @@map("activity_participants")
+}
+
+model ActivityChecklist {
+  id         String   @id @default(uuid()) @db.Uuid
+  activityId String   @db.Uuid
+  name       String   @db.VarChar(255)
+  createdAt  DateTime @default(now()) @db.Timestamptz()
+  updatedAt  DateTime @default(now()) @updatedAt @db.Timestamptz()
+
+  activity Activity                @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  items    ActivityChecklistItem[]
+
+  @@index([activityId])
+  @@map("activity_checklists")
+}
+
+model ActivityChecklistItem {
+  id          String   @id @default(uuid()) @db.Uuid
+  checklistId String   @db.Uuid
+  content     String   @db.VarChar(255)
+  isDone      Boolean  @default(false)
+  createdAt   DateTime @default(now()) @db.Timestamptz()
+  updatedAt   DateTime @default(now()) @updatedAt @db.Timestamptz()
+
+  checklist ActivityChecklist @relation(fields: [checklistId], references: [id], onDelete: Cascade)
+
+  @@index([checklistId])
+  @@map("activity_checklist_items")
+}
+
+model ActivityComment {
+  id              String    @id @default(uuid()) @db.Uuid
+  activityId      String    @db.Uuid
+  parentCommentId String?   @db.Uuid
+  userId          String    @db.Uuid
+  content         String    @db.Text
+  isEdited        Boolean   @default(false)
+  editedAt        DateTime? @db.Timestamptz()
+  createdAt       DateTime  @default(now()) @db.Timestamptz()
+  updatedAt       DateTime  @default(now()) @updatedAt @db.Timestamptz()
+
+  activity      Activity                  @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  user          User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parentComment ActivityComment?          @relation("Replies", fields: [parentCommentId], references: [id], onDelete: Cascade)
+  replies       ActivityComment[]         @relation("Replies")
+  reactions     ActivityCommentReaction[]
+
+  @@index([activityId])
+  @@index([userId])
+  @@map("activity_comments")
+}
+
+model ActivityCommentReaction {
+  id        String       @id @default(uuid()) @db.Uuid
+  commentId String       @db.Uuid
+  userId    String       @db.Uuid
+  type      ReactionType @default(like)
+  createdAt DateTime     @default(now()) @db.Timestamptz()
+  updatedAt DateTime     @default(now()) @updatedAt @db.Timestamptz()
+
+  comment ActivityComment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  user    User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, commentId])
+  @@index([commentId])
+  @@map("activity_comment_reactions")
+}
+
+model ActivityFeedback {
+  id          String   @id @default(uuid()) @db.Uuid
+  activityId  String   @db.Uuid
+  userId      String   @db.Uuid
+  content     String   @db.Text
+  submittedAt DateTime @default(now()) @db.Timestamptz()
+  createdAt   DateTime @default(now()) @db.Timestamptz()
+  updatedAt   DateTime @default(now()) @updatedAt @db.Timestamptz()
+
+  activity Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([activityId])
+  @@index([userId])
+  @@map("activity_feedback")
+}
+
+model EventFeedback {
+  id          String   @id @default(uuid()) @db.Uuid
+  activityId  String   @db.Uuid
+  email       String   @db.VarChar(255)
+  fullName    String   @db.VarChar(255)
+  studentId   String   @db.VarChar(50)
+  numPhone    String?  @db.VarChar(20)
+  rating      Decimal  @db.Decimal(3, 1) // Ví dụ: 4.5 sao
+  comments    String?  @db.Text
+  image       String?  @db.VarChar(500)
+  submittedAt DateTime @default(now()) @db.Timestamptz()
+  createdAt   DateTime @default(now()) @db.Timestamptz()
+  updatedAt   DateTime @default(now()) @updatedAt @db.Timestamptz()
+
+  activity Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+
+  @@unique([activityId, email])
+  @@index([activityId])
+  @@map("event_feedback")
+}
+
+model ActivityLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  activityId  String?  @db.Uuid
+  userId      String?  @db.Uuid
+  parentLogId String?  @db.Uuid
+  action      String   @db.VarChar(100)
+  message     String?  @db.VarChar(255)
+  oldValue    Json?
+  newValue    Json?
+  metadata    Json?
+  createdAt   DateTime @default(now()) @db.Timestamptz()
+  updatedAt   DateTime @default(now()) @updatedAt @db.Timestamptz()
+
+  activity Activity? @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  user     User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([activityId])
+  @@index([userId])
+  @@map("activity_log")
+}
+
+// ==========================================
+// 6. FILES & DOCUMENTS
+// ==========================================
+
+model File {
+  id           String    @id @default(uuid()) @db.Uuid
+  workspaceId  String?   @db.Uuid
+  uploadedBy   String?   @db.Uuid
+  url          String    @db.VarChar(1000)
+  originalName String    @db.VarChar(255)
+  fileName     String    @db.VarChar(255)
+  mimeType     String    @db.VarChar(100)
+  size         Int
+  metadata     Json?
+  deletedAt    DateTime? @db.Timestamptz()
+  createdAt    DateTime  @default(now()) @db.Timestamptz()
+  updatedAt    DateTime  @default(now()) @updatedAt @db.Timestamptz()
+
+  workspace Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  uploader  User?      @relation("UserUploadedFiles", fields: [uploadedBy], references: [id], onDelete: SetNull)
+  activityFiles ActivityFile[]
+  documents     Document[]
+
+  @@index([workspaceId])
+  @@index([uploadedBy])
+  @@map("files")
+}
+
+model ActivityFile {
+  id         String   @id @default(uuid()) @db.Uuid
+  activityId String   @db.Uuid
+  fileId     String   @db.Uuid
+  createdAt  DateTime @default(now()) @db.Timestamptz()
+  updatedAt  DateTime @default(now()) @updatedAt @db.Timestamptz()
+
+  activity Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  file     File     @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@unique([activityId, fileId])
+  @@index([activityId])
+  @@map("activity_files")
+}
+
+model ActivityLink {
+  id              String   @id @default(uuid()) @db.Uuid
+  activityId      String   @db.Uuid
+  createdBy       String   @db.Uuid
+  title           String   @db.VarChar(255)
+  url             String   @db.VarChar(2048)
+  description     String?  @db.Text
+  thumbnail       String?  @db.VarChar(2048)
+  siteName        String?  @db.VarChar(255)
+  siteDescription String?  @db.Text
+  favicon         String?  @db.VarChar(255)
+  metadata        Json?
+  createdAt       DateTime @default(now()) @db.Timestamptz()
+  updatedAt       DateTime @default(now()) @updatedAt @db.Timestamptz()
+
+  activity Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+
+  @@index([activityId])
+  @@map("activity_links")
+}
+
+model DocumentFolder {
+  id          String   @id @default(uuid()) @db.Uuid
+  workspaceId String   @db.Uuid
+  parentId    String?  @db.Uuid
+  name        String   @db.VarChar(255)
+  createdAt   DateTime @default(now()) @db.Timestamptz()
+  updatedAt   DateTime @default(now()) @updatedAt @db.Timestamptz()
+
+  workspace Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  parent    DocumentFolder?  @relation("FolderTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children  DocumentFolder[] @relation("FolderTree")
+  documents Document[]
+
+  @@index([workspaceId])
+  @@map("document_folders")
+}
+
+model Document {
+  id            String         @id @default(uuid()) @db.Uuid
+  folderId      String?        @db.Uuid
+  fileId        String?        @db.Uuid
+  createdById   String         @db.Uuid
+  updatedById   String?        @db.Uuid
+  title         String         @db.VarChar(500)
+  description   String?        @db.Text
+  type          DocumentType   @default(FILE)
+  status        DocumentStatus @default(DRAFT)
+  linkUrl       String?        @db.VarChar(2048)
+  linkPreview   Json?
+  metadata      Json?
+  viewCount     Int            @default(0)
+  downloadCount Int            @default(0)
+  createdAt     DateTime       @default(now()) @db.Timestamptz()
+  updatedAt     DateTime       @default(now()) @updatedAt @db.Timestamptz()
+
+  folder    DocumentFolder? @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  file      File?           @relation(fields: [fileId], references: [id], onDelete: SetNull)
+  createdBy User            @relation("DocCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy User?           @relation("DocUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([folderId])
+  @@index([createdById])
+  @@map("documents")
+}
+
+// ==========================================
+// 7. NOTIFICATIONS
+// ==========================================
+
+model Notification {
+  id                String    @id @default(uuid()) @db.Uuid
+  userId            String    @db.Uuid
+  senderId          String?   @db.Uuid
+  workspaceMemberId String?   @db.Uuid
+  title             String    @db.VarChar(255)
+  message           String?   @db.Text
+  type              String    @db.VarChar(100)
+  data              Json?
+  isRead            Boolean   @default(false)
+  readAt            DateTime? @db.Timestamptz()
+  deletedAt         DateTime? @db.Timestamptz()
+  createdAt         DateTime  @default(now()) @db.Timestamptz()
+  updatedAt         DateTime  @default(now()) @updatedAt @db.Timestamptz()
+
+  user            User             @relation("NotificationRecipient", fields: [userId], references: [id], onDelete: Cascade)
+  workspaceMember WorkspaceMember? @relation(fields: [workspaceMemberId], references: [id], onDelete: SetNull)
+
+  @@index([userId, isRead])
+  @@index([type])
+  @@map("notifications")
+}
+
+model NotificationPreference {
+  id        String                     @id @default(uuid()) @db.Uuid
+  userId    String                     @db.Uuid
+  type      NotificationPreferenceType
+  enabled   Boolean                    @default(true)
+  createdAt DateTime                   @default(now()) @db.Timestamptz()
+  updatedAt DateTime                   @default(now()) @updatedAt @db.Timestamptz()
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, type])
+  @@index([userId])
+  @@map("notification_preferences")
+}

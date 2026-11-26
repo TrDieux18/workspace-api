@@ -1,4 +1,4 @@
-# CRM API Gateway
+# API Gateway
 
 Backend API thế hệ mới cho hệ thống quản lý công việc, hoạt động và tài liệu, xây dựng trên **NestJS 12**, **Prisma 6**, **PostgreSQL** và **Scalar OpenAPI**.
 
