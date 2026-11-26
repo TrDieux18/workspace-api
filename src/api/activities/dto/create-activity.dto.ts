@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ActivityPriority, ActivityStatus, ActivityType } from '@prisma/client';
 import {
   IsArray,
+  IsBoolean,
   IsDateString,
   IsEnum,
   IsInt,
@@ -9,6 +10,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Min,
 } from 'class-validator';
 
 export class CreateActivityDto {
@@ -21,6 +23,21 @@ export class CreateActivityDto {
   @IsUUID('4')
   @IsOptional()
   stageId?: string;
+
+  @ApiPropertyOptional({ description: 'ID danh mục hoạt động' })
+  @IsUUID('4')
+  @IsOptional()
+  categoryId?: string;
+
+  @ApiPropertyOptional({ description: 'ID học kỳ' })
+  @IsUUID('4')
+  @IsOptional()
+  semesterId?: string;
+
+  @ApiPropertyOptional({ description: 'ID công việc cha (nếu là sub-task)' })
+  @IsUUID('4')
+  @IsOptional()
+  parentId?: string;
 
   @ApiProperty({ description: 'Tên task/công việc', example: 'Thiết kế giao diện Kanban' })
   @IsString()
@@ -57,8 +74,24 @@ export class CreateActivityDto {
   @IsOptional()
   endTime?: string;
 
+  @ApiPropertyOptional({ description: 'Địa điểm tổ chức (cho event)' })
+  @IsString()
+  @IsOptional()
+  location?: string;
+
+  @ApiPropertyOptional({ description: 'Link tham gia trực tuyến' })
+  @IsString()
+  @IsOptional()
+  onlineLink?: string;
+
+  @ApiPropertyOptional({ description: 'Bắt buộc tham gia hay không' })
+  @IsBoolean()
+  @IsOptional()
+  mandatory?: boolean;
+
   @ApiPropertyOptional({ description: 'Thời gian ước tính hoàn thành (phút)' })
   @IsInt()
+  @Min(0)
   @IsOptional()
   estimateTime?: number;
 
@@ -66,6 +99,18 @@ export class CreateActivityDto {
   @IsInt()
   @IsOptional()
   position?: number;
+
+  @ApiPropertyOptional({ description: 'Số lượng giảng viên tham gia' })
+  @IsInt()
+  @Min(0)
+  @IsOptional()
+  instructorCount?: number;
+
+  @ApiPropertyOptional({ description: 'Số lượng sinh viên tham gia' })
+  @IsInt()
+  @Min(0)
+  @IsOptional()
+  studentCount?: number;
 
   @ApiPropertyOptional({ type: [String], description: 'Danh sách ID người dùng được gán việc' })
   @IsArray()

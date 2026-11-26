@@ -5,6 +5,7 @@ import { ConfigModule } from '@nestjs/config';
 import appConfig from './config/app.config';
 import { PrismaModule } from './prisma/prisma.module';
 import { CommonModule } from './common/common.module';
+import { MailModule } from './mail/mail.module';
 import { HealthModule } from './api/health/health.module';
 import { AuthModule } from './api/auth/auth.module';
 import { WorkspacesModule } from './api/workspaces/workspaces.module';
@@ -14,6 +15,12 @@ import { DocumentsModule } from './api/documents/documents.module';
 import { NotificationsModule } from './api/notifications/notifications.module';
 import { UsersModule } from './api/users/users.module';
 import { SemestersModule } from './api/semesters/semesters.module';
+import { CloudinaryModule } from './cloudinary/cloudinary.module';
+import { FilesModule } from './api/files/files.module';
+import { UploadModule } from './api/upload/upload.module';
+import { BackgroundModule } from './background/background.module';
+import { ExamSchedulesModule } from './api/exam-schedules/exam-schedules.module';
+import { TenantsModule } from './api/tenants/tenants.module';
 
 @Module({
   imports: [
@@ -24,6 +31,8 @@ import { SemestersModule } from './api/semesters/semesters.module';
     }),
     PrismaModule,
     CommonModule,
+    MailModule,
+    CloudinaryModule,
     HealthModule,
     AuthModule,
     WorkspacesModule,
@@ -33,6 +42,11 @@ import { SemestersModule } from './api/semesters/semesters.module';
     NotificationsModule,
     UsersModule,
     SemestersModule,
+    FilesModule,
+    UploadModule,
+    BackgroundModule,
+    ExamSchedulesModule,
+    TenantsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

@@ -45,6 +45,11 @@ export class CreateDocumentDto {
   @IsString()
   @IsOptional()
   linkUrl?: string;
+
+  @ApiPropertyOptional({ description: 'ID file đã upload lên Cloudinary' })
+  @IsUUID('4')
+  @IsOptional()
+  fileId?: string;
 }
 
 export class UpdateDocumentDto {
@@ -73,6 +78,11 @@ export class UpdateDocumentDto {
   @IsString()
   @IsOptional()
   linkUrl?: string;
+
+  @ApiPropertyOptional({ description: 'ID file đính kèm mới' })
+  @IsUUID('4')
+  @IsOptional()
+  fileId?: string;
 }
 
 export class CreateFolderDto {
@@ -91,6 +101,19 @@ export class CreateFolderDto {
   @IsNotEmpty()
   @MaxLength(255)
   name: string;
+}
+
+export class UpdateFolderDto {
+  @ApiPropertyOptional({ description: 'Tên thư mục mới' })
+  @IsString()
+  @IsOptional()
+  @MaxLength(255)
+  name?: string;
+
+  @ApiPropertyOptional({ description: 'ID thư mục cha' })
+  @IsUUID('4')
+  @IsOptional()
+  parentId?: string;
 }
 
 export class QueryDocumentDto {

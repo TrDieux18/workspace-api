@@ -1,15 +1,24 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '@/prisma/prisma.service';
 import { WorkspaceAccessService } from '@/common/workspace-access.service';
+import { NotificationsService } from '@/api/notifications/notifications.service';
 import {
   ActivityPriority,
   ActivityStatus,
   ActivityType,
+  AssigneeRole,
+  AssignmentStatus,
+  NotificationPreferenceType,
+  ParticipantRole,
+  ParticipantStatus,
+  WorkspaceMemberStatus,
 } from '@prisma/client';
 import { CreateActivityDto } from './dto/create-activity.dto';
 import { UpdateActivityDto } from './dto/update-activity.dto';
@@ -21,24 +30,69 @@ import {
   UpdateChecklistItemDto,
 } from './dto/checklist.dto';
 import { CreateCommentDto } from './dto/comment.dto';
+import {
+  AssignUserDto,
+  CreateCategoryDto,
+  QueryActivityLogDto,
+  UpdateAssigneeDto,
+  UpdateParticipantsDto,
+} from './dto/activity-extras.dto';
+
+const USER_SELECT = {
+  id: true,
+  name: true,
+  email: true,
+  avatar: true,
+};
 
 @Injectable()
 export class ActivitiesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly workspaceAccess: WorkspaceAccessService,
+    @Optional() private readonly notificationsService?: NotificationsService,
   ) {}
 
-  async findAll(query: QueryActivityDto, userId: string) {
-    await this.workspaceAccess.verifyAccess(query.workspaceId, userId);
+  private async getAccessibleWorkspaceIds(userId: string): Promise<string[]> {
+    const workspaces = await this.prisma.workspace.findMany({
+      where: {
+        OR: [
+          { ownerId: userId },
+          {
+            members: {
+              some: { userId, status: WorkspaceMemberStatus.active },
+            },
+          },
+        ],
+      },
+      select: { id: true },
+    });
+    return workspaces.map((w) => w.id);
+  }
 
-    const where: any = {
-      workspaceId: query.workspaceId,
-      ...(query.stageId && { stageId: query.stageId }),
-      ...(query.status && { status: query.status }),
-      ...(query.priority && { priority: query.priority }),
-      ...(query.type && { type: query.type }),
-    };
+  async findAll(query: QueryActivityDto, userId: string) {
+    const where: Record<string, any> = {};
+
+    if (query.workspaceId) {
+      await this.workspaceAccess.verifyAccess(query.workspaceId, userId);
+      where.workspaceId = query.workspaceId;
+    } else {
+      const workspaceIds = await this.getAccessibleWorkspaceIds(userId);
+      where.workspaceId = { in: workspaceIds };
+    }
+
+    if (query.stageId) where.stageId = query.stageId;
+    if (query.categoryId) where.categoryId = query.categoryId;
+    if (query.semesterId) where.semesterId = query.semesterId;
+    if (query.status) where.status = query.status;
+    if (query.priority) where.priority = query.priority;
+    if (query.type) where.type = query.type;
+
+    if (query.parentId) {
+      where.parentId = query.parentId;
+    } else if (!query.includeSubTasks) {
+      where.parentId = null;
+    }
 
     if (query.search) {
       where.OR = [
@@ -48,9 +102,37 @@ export class ActivitiesService {
     }
 
     if (query.assigneeId) {
-      where.assignees = {
-        some: { userId: query.assigneeId },
-      };
+      where.assignees = { some: { userId: query.assigneeId } };
+    }
+
+    const now = new Date();
+    switch (query.queryType) {
+      case 'assigned_to_me':
+        where.assignees = { some: { userId } };
+        break;
+      case 'overdue':
+        where.endTime = { lt: now };
+        where.status = { not: ActivityStatus.completed };
+        break;
+      case 'today': {
+        const startOfDay = new Date(now);
+        startOfDay.setHours(0, 0, 0, 0);
+        const endOfDay = new Date(now);
+        endOfDay.setHours(23, 59, 59, 999);
+        where.endTime = { gte: startOfDay, lte: endOfDay };
+        break;
+      }
+      case 'completed':
+        where.status = ActivityStatus.completed;
+        break;
+      case 'in_progress':
+        where.status = ActivityStatus.in_progress;
+        break;
+      case 'todo':
+        where.status = ActivityStatus.new;
+        break;
+      default:
+        break;
     }
 
     return this.prisma.activity.findMany({
@@ -66,27 +148,20 @@ export class ActivitiesService {
             isCompleted: true,
           },
         },
+        category: { select: { id: true, name: true } },
+        semester: { select: { id: true, name: true, status: true } },
         assignees: {
-          include: {
-            user: {
-              select: {
-                id: true,
-                name: true,
-                email: true,
-                avatar: true,
-              },
-            },
-          },
+          include: { user: { select: USER_SELECT } },
         },
         checklists: {
-          include: {
-            items: true,
-          },
+          include: { items: true },
         },
         _count: {
           select: {
+            subTasks: true,
             comments: true,
             files: true,
+            links: true,
             checklists: true,
           },
         },
@@ -99,57 +174,75 @@ export class ActivitiesService {
       where: { id },
       include: {
         stage: true,
-        workspace: {
-          select: { id: true, name: true },
+        workspace: { select: { id: true, name: true } },
+        category: true,
+        semester: { select: { id: true, name: true, status: true, year: true } },
+        parent: { select: { id: true, name: true } },
+        subTasks: {
+          orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+          include: {
+            stage: {
+              select: { id: true, title: true, color: true, isCompleted: true },
+            },
+            assignees: {
+              include: { user: { select: USER_SELECT } },
+            },
+          },
         },
         assignees: {
-          include: {
-            user: {
-              select: {
-                id: true,
-                name: true,
-                email: true,
-                avatar: true,
-              },
-            },
-          },
+          include: { user: { select: USER_SELECT } },
+        },
+        followers: {
+          include: { user: { select: USER_SELECT } },
+        },
+        participants: {
+          include: { user: { select: USER_SELECT } },
         },
         checklists: {
-          include: {
-            items: {
-              orderBy: { createdAt: 'asc' },
-            },
-          },
+          include: { items: { orderBy: { createdAt: 'asc' } } },
         },
         comments: {
           where: { parentCommentId: null },
           include: {
-            user: {
-              select: { id: true, name: true, email: true, avatar: true },
-            },
+            user: { select: USER_SELECT },
             replies: {
               include: {
-                user: {
-                  select: { id: true, name: true, email: true, avatar: true },
-                },
+                user: { select: USER_SELECT },
+                reactions: { include: { user: { select: USER_SELECT } } },
               },
               orderBy: { createdAt: 'asc' },
             },
-            reactions: true,
+            reactions: {
+              include: { user: { select: USER_SELECT } },
+            },
           },
           orderBy: { createdAt: 'desc' },
         },
         files: {
           include: { file: true },
+          orderBy: { createdAt: 'desc' },
+        },
+        links: {
+          orderBy: { createdAt: 'desc' },
+        },
+        feedbacks: {
+          include: { user: { select: USER_SELECT } },
+          orderBy: { submittedAt: 'desc' },
         },
         logs: {
-          include: {
-            user: {
-              select: { id: true, name: true },
-            },
-          },
+          include: { user: { select: { id: true, name: true } } },
           orderBy: { createdAt: 'desc' },
-          take: 20,
+          take: 30,
+        },
+        _count: {
+          select: {
+            subTasks: true,
+            comments: true,
+            files: true,
+            links: true,
+            feedbacks: true,
+            eventFeedbacks: true,
+          },
         },
       },
     });
@@ -159,14 +252,12 @@ export class ActivitiesService {
     }
 
     await this.workspaceAccess.verifyAccess(activity.workspaceId, userId);
-
     return activity;
   }
 
   async create(dto: CreateActivityDto, userId: string) {
     await this.workspaceAccess.verifyAccess(dto.workspaceId, userId);
 
-    // Xác định Stage nếu chưa truyền
     let stageId = dto.stageId;
     if (!stageId) {
       const firstStage = await this.prisma.stage.findFirst({
@@ -179,7 +270,6 @@ export class ActivitiesService {
       stageId = firstStage.id;
     }
 
-    // Tính position kế tiếp trong stage
     let position = dto.position;
     if (position === undefined) {
       const lastActivity = await this.prisma.activity.findFirst({
@@ -189,11 +279,14 @@ export class ActivitiesService {
       position = lastActivity ? lastActivity.position + 1 : 0;
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const created = await this.prisma.$transaction(async (tx) => {
       const activity = await tx.activity.create({
         data: {
           workspaceId: dto.workspaceId,
           stageId,
+          categoryId: dto.categoryId,
+          semesterId: dto.semesterId,
+          parentId: dto.parentId,
           name: dto.name,
           description: dto.description,
           priority: dto.priority || ActivityPriority.medium,
@@ -201,12 +294,16 @@ export class ActivitiesService {
           type: dto.type || ActivityType.task,
           startTime: dto.startTime ? new Date(dto.startTime) : undefined,
           endTime: dto.endTime ? new Date(dto.endTime) : undefined,
+          location: dto.location,
+          onlineLink: dto.onlineLink,
+          mandatory: dto.mandatory ?? false,
           estimateTime: dto.estimateTime,
+          instructorCount: dto.instructorCount,
+          studentCount: dto.studentCount,
           position,
         },
       });
 
-      // Gán Assignees nếu có
       if (dto.assigneeIds && dto.assigneeIds.length > 0) {
         await tx.activityAssignee.createMany({
           data: dto.assigneeIds.map((assigneeId) => ({
@@ -218,7 +315,6 @@ export class ActivitiesService {
         });
       }
 
-      // Ghi log
       await tx.activityLog.create({
         data: {
           activityId: activity.id,
@@ -232,16 +328,36 @@ export class ActivitiesService {
         where: { id: activity.id },
         include: {
           stage: true,
+          category: true,
+          semester: { select: { id: true, name: true, status: true } },
           assignees: {
-            include: {
-              user: {
-                select: { id: true, name: true, email: true, avatar: true },
-              },
-            },
+            include: { user: { select: USER_SELECT } },
           },
         },
       });
     });
+
+    if (created && dto.assigneeIds?.length && this.notificationsService) {
+      const targets = Array.from(new Set(dto.assigneeIds)).filter((id) => id !== userId);
+      void Promise.all(
+        targets.map((targetId) =>
+          this.notificationsService!.notifyUser({
+            userId: targetId,
+            senderId: userId,
+            title: `Bạn được giao công việc: ${created.name}`,
+            message: `Bạn vừa được gán thực hiện công việc "${created.name}".`,
+            type: 'task_assigned',
+            preferenceType: NotificationPreferenceType.task_assigned,
+            data: { activityId: created.id, workspaceId: dto.workspaceId },
+            actionPath: '/dashboard/my-tasks',
+            actionLabel: 'Mở công việc',
+            badge: 'Giao việc',
+          }),
+        ),
+      ).catch(() => undefined);
+    }
+
+    return created;
   }
 
   async update(id: string, dto: UpdateActivityDto, userId: string) {
@@ -259,7 +375,6 @@ export class ActivitiesService {
     return this.prisma.$transaction(async (tx) => {
       let status = dto.status;
 
-      // Nếu chuyển stage và stage đó có isCompleted = true thì auto completed
       if (dto.stageId && dto.stageId !== activity.stageId) {
         const targetStage = await tx.stage.findUnique({
           where: { id: dto.stageId },
@@ -275,6 +390,9 @@ export class ActivitiesService {
           ...(dto.name && { name: dto.name }),
           ...(dto.description !== undefined && { description: dto.description }),
           ...(dto.stageId && { stageId: dto.stageId }),
+          ...(dto.categoryId !== undefined && { categoryId: dto.categoryId }),
+          ...(dto.semesterId !== undefined && { semesterId: dto.semesterId }),
+          ...(dto.parentId !== undefined && { parentId: dto.parentId }),
           ...(dto.priority && { priority: dto.priority }),
           ...(status && { status }),
           ...(dto.type && { type: dto.type }),
@@ -284,17 +402,18 @@ export class ActivitiesService {
           ...(dto.endTime !== undefined && {
             endTime: dto.endTime ? new Date(dto.endTime) : null,
           }),
+          ...(dto.location !== undefined && { location: dto.location }),
+          ...(dto.onlineLink !== undefined && { onlineLink: dto.onlineLink }),
+          ...(dto.mandatory !== undefined && { mandatory: dto.mandatory }),
           ...(dto.estimateTime !== undefined && { estimateTime: dto.estimateTime }),
+          ...(dto.instructorCount !== undefined && { instructorCount: dto.instructorCount }),
+          ...(dto.studentCount !== undefined && { studentCount: dto.studentCount }),
           ...(dto.position !== undefined && { position: dto.position }),
         },
       });
 
-      // Cập nhật assignees nếu có truyền mảng
       if (dto.assigneeIds !== undefined) {
-        await tx.activityAssignee.deleteMany({
-          where: { activityId: id },
-        });
-
+        await tx.activityAssignee.deleteMany({ where: { activityId: id } });
         if (dto.assigneeIds.length > 0) {
           await tx.activityAssignee.createMany({
             data: dto.assigneeIds.map((assigneeId) => ({
@@ -307,7 +426,6 @@ export class ActivitiesService {
         }
       }
 
-      // Ghi log
       await tx.activityLog.create({
         data: {
           activityId: id,
@@ -321,12 +439,10 @@ export class ActivitiesService {
         where: { id },
         include: {
           stage: true,
+          category: true,
+          semester: { select: { id: true, name: true, status: true } },
           assignees: {
-            include: {
-              user: {
-                select: { id: true, name: true, email: true, avatar: true },
-              },
-            },
+            include: { user: { select: USER_SELECT } },
           },
           checklists: {
             include: { items: true },
@@ -359,8 +475,8 @@ export class ActivitiesService {
     const newStatus = targetStage.isCompleted
       ? ActivityStatus.completed
       : activity.status === ActivityStatus.completed
-      ? ActivityStatus.in_progress
-      : activity.status;
+        ? ActivityStatus.in_progress
+        : activity.status;
 
     const updated = await this.prisma.activity.update({
       where: { id },
@@ -372,9 +488,7 @@ export class ActivitiesService {
       include: {
         stage: true,
         assignees: {
-          include: {
-            user: { select: { id: true, name: true, email: true, avatar: true } },
-          },
+          include: { user: { select: USER_SELECT } },
         },
       },
     });
@@ -392,18 +506,414 @@ export class ActivitiesService {
   }
 
   async remove(id: string, userId: string) {
-    const activity = await this.prisma.activity.findUnique({
-      where: { id },
-    });
-
+    const activity = await this.prisma.activity.findUnique({ where: { id } });
     if (!activity) {
       throw new NotFoundException('Không tìm thấy task/hoạt động');
     }
-
     await this.workspaceAccess.verifyAccess(activity.workspaceId, userId);
 
-    return this.prisma.activity.delete({
-      where: { id },
+    return this.prisma.activity.delete({ where: { id } });
+  }
+
+  // --- Categories ---
+
+  async getCategories() {
+    return this.prisma.activityCategory.findMany({
+      orderBy: { name: 'asc' },
+    });
+  }
+
+  async createCategory(dto: CreateCategoryDto) {
+    const existing = await this.prisma.activityCategory.findUnique({
+      where: { name: dto.name.trim() },
+    });
+    if (existing) {
+      throw new ConflictException('Danh mục này đã tồn tại');
+    }
+
+    return this.prisma.activityCategory.create({
+      data: {
+        name: dto.name.trim(),
+        description: dto.description?.trim(),
+      },
+    });
+  }
+
+  // --- Sub-activities & Progress ---
+
+  async getSubActivities(activityId: string, userId: string) {
+    const activity = await this.prisma.activity.findUnique({
+      where: { id: activityId },
+      select: { workspaceId: true },
+    });
+    if (!activity) throw new NotFoundException('Không tìm thấy task');
+    await this.workspaceAccess.verifyAccess(activity.workspaceId, userId);
+
+    return this.prisma.activity.findMany({
+      where: { parentId: activityId },
+      orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+      include: {
+        stage: {
+          select: { id: true, title: true, color: true, isCompleted: true },
+        },
+        assignees: {
+          include: { user: { select: USER_SELECT } },
+        },
+      },
+    });
+  }
+
+  async getProgress(activityId: string, userId: string) {
+    const activity = await this.prisma.activity.findUnique({
+      where: { id: activityId },
+      select: { workspaceId: true },
+    });
+    if (!activity) throw new NotFoundException('Không tìm thấy task');
+    await this.workspaceAccess.verifyAccess(activity.workspaceId, userId);
+
+    const [subTasks, checklistItems] = await Promise.all([
+      this.prisma.activity.findMany({
+        where: { parentId: activityId },
+        select: { status: true },
+      }),
+      this.prisma.activityChecklistItem.findMany({
+        where: { checklist: { activityId } },
+        select: { isDone: true },
+      }),
+    ]);
+
+    const totalSubTasks = subTasks.length;
+    const completedSubTasks = subTasks.filter(
+      (s) => s.status === ActivityStatus.completed,
+    ).length;
+    const totalChecklistItems = checklistItems.length;
+    const completedChecklistItems = checklistItems.filter((i) => i.isDone).length;
+
+    const totalUnits = totalSubTasks + totalChecklistItems;
+    const completedUnits = completedSubTasks + completedChecklistItems;
+    const percentage =
+      totalUnits > 0 ? Math.round((completedUnits / totalUnits) * 100) : 0;
+
+    return {
+      totalSubTasks,
+      completedSubTasks,
+      totalChecklistItems,
+      completedChecklistItems,
+      percentage,
+    };
+  }
+
+  // --- Assignees ---
+
+  async getAssignees(activityId: string, userId: string) {
+    const activity = await this.prisma.activity.findUnique({
+      where: { id: activityId },
+      select: { workspaceId: true },
+    });
+    if (!activity) throw new NotFoundException('Không tìm thấy task');
+    await this.workspaceAccess.verifyAccess(activity.workspaceId, userId);
+
+    return this.prisma.activityAssignee.findMany({
+      where: { activityId },
+      include: { user: { select: USER_SELECT } },
+      orderBy: { createdAt: 'asc' },
+    });
+  }
+
+  async assignUser(activityId: string, dto: AssignUserDto, currentUserId: string) {
+    const activity = await this.prisma.activity.findUnique({
+      where: { id: activityId },
+      select: { workspaceId: true, name: true },
+    });
+    if (!activity) throw new NotFoundException('Không tìm thấy task');
+    await this.workspaceAccess.verifyAccess(activity.workspaceId, currentUserId);
+
+    const record = await this.prisma.activityAssignee.upsert({
+      where: {
+        activityId_userId: { activityId, userId: dto.userId },
+      },
+      create: {
+        activityId,
+        userId: dto.userId,
+        role: dto.role || AssigneeRole.collaborator,
+        status: dto.status || AssignmentStatus.pending,
+        note: dto.note,
+        assignedBy: currentUserId,
+        assignedAt: new Date(),
+      },
+      update: {
+        ...(dto.role && { role: dto.role }),
+        ...(dto.status && { status: dto.status }),
+        ...(dto.note !== undefined && { note: dto.note }),
+      },
+      include: { user: { select: USER_SELECT } },
+    });
+
+    await this.prisma.activityLog.create({
+      data: {
+        activityId,
+        userId: currentUserId,
+        action: 'assign',
+        message: `Đã gán ${record.user.name || record.user.email} vào công việc`,
+      },
+    });
+
+    if (dto.userId !== currentUserId && this.notificationsService) {
+      void this.notificationsService
+        .notifyUser({
+          userId: dto.userId,
+          senderId: currentUserId,
+          title: `Bạn được giao công việc: ${activity.name}`,
+          message: `Bạn vừa được gán thực hiện công việc "${activity.name}".`,
+          type: 'task_assigned',
+          preferenceType: NotificationPreferenceType.task_assigned,
+          data: { activityId, workspaceId: activity.workspaceId },
+          actionPath: '/dashboard/my-tasks',
+          actionLabel: 'Mở công việc',
+          badge: 'Giao việc',
+        })
+        .catch(() => undefined);
+    }
+
+    return record;
+  }
+
+  async updateAssignee(
+    activityId: string,
+    targetUserId: string,
+    dto: UpdateAssigneeDto,
+    currentUserId: string,
+  ) {
+    const activity = await this.prisma.activity.findUnique({
+      where: { id: activityId },
+      select: { workspaceId: true },
+    });
+    if (!activity) throw new NotFoundException('Không tìm thấy task');
+    await this.workspaceAccess.verifyAccess(activity.workspaceId, currentUserId);
+
+    const existing = await this.prisma.activityAssignee.findUnique({
+      where: { activityId_userId: { activityId, userId: targetUserId } },
+    });
+    if (!existing) {
+      throw new NotFoundException('Không tìm thấy người thực hiện này trong task');
+    }
+
+    return this.prisma.activityAssignee.update({
+      where: { id: existing.id },
+      data: {
+        ...(dto.role && { role: dto.role }),
+        ...(dto.status && { status: dto.status }),
+        ...(dto.note !== undefined && { note: dto.note }),
+      },
+      include: { user: { select: USER_SELECT } },
+    });
+  }
+
+  async removeAssignee(
+    activityId: string,
+    targetUserId: string,
+    currentUserId: string,
+  ) {
+    const activity = await this.prisma.activity.findUnique({
+      where: { id: activityId },
+      select: { workspaceId: true },
+    });
+    if (!activity) throw new NotFoundException('Không tìm thấy task');
+    await this.workspaceAccess.verifyAccess(activity.workspaceId, currentUserId);
+
+    await this.prisma.activityAssignee.deleteMany({
+      where: { activityId, userId: targetUserId },
+    });
+    return { message: 'Đã gỡ người thực hiện khỏi task' };
+  }
+
+  // --- Participants ---
+
+  async getParticipants(activityId: string, userId: string) {
+    const activity = await this.prisma.activity.findUnique({
+      where: { id: activityId },
+      select: { workspaceId: true },
+    });
+    if (!activity) throw new NotFoundException('Không tìm thấy task');
+    await this.workspaceAccess.verifyAccess(activity.workspaceId, userId);
+
+    return this.prisma.activityParticipant.findMany({
+      where: { activityId },
+      include: { user: { select: USER_SELECT } },
+      orderBy: { createdAt: 'asc' },
+    });
+  }
+
+  async updateParticipants(
+    activityId: string,
+    dto: UpdateParticipantsDto,
+    currentUserId: string,
+  ) {
+    const activity = await this.prisma.activity.findUnique({
+      where: { id: activityId },
+      select: { workspaceId: true },
+    });
+    if (!activity) throw new NotFoundException('Không tìm thấy task');
+    await this.workspaceAccess.verifyAccess(activity.workspaceId, currentUserId);
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.activityParticipant.deleteMany({ where: { activityId } });
+      if (dto.participants.length > 0) {
+        await tx.activityParticipant.createMany({
+          data: dto.participants.map((p) => ({
+            activityId,
+            userId: p.userId,
+            role: p.role || ParticipantRole.participant,
+            status: p.status || ParticipantStatus.pending,
+          })),
+        });
+      }
+    });
+
+    return this.prisma.activityParticipant.findMany({
+      where: { activityId },
+      include: { user: { select: USER_SELECT } },
+    });
+  }
+
+  // --- Follows ---
+
+  async getMyFollowedActivities(userId: string) {
+    const follows = await this.prisma.activityFollow.findMany({
+      where: { userId },
+      include: {
+        activity: {
+          include: {
+            stage: { select: { id: true, title: true, color: true } },
+            workspace: { select: { id: true, name: true } },
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    return follows.map((f) => f.activity);
+  }
+
+  async getFollowers(activityId: string, userId: string) {
+    const activity = await this.prisma.activity.findUnique({
+      where: { id: activityId },
+      select: { workspaceId: true },
+    });
+    if (!activity) throw new NotFoundException('Không tìm thấy task');
+    await this.workspaceAccess.verifyAccess(activity.workspaceId, userId);
+
+    return this.prisma.activityFollow.findMany({
+      where: { activityId },
+      include: { user: { select: USER_SELECT } },
+      orderBy: { createdAt: 'asc' },
+    });
+  }
+
+  async batchFollow(activityId: string, userIds: string[], actorId: string) {
+    const activity = await this.prisma.activity.findUnique({
+      where: { id: activityId },
+      select: { workspaceId: true },
+    });
+    if (!activity) throw new NotFoundException('Không tìm thấy task');
+    await this.workspaceAccess.verifyAccess(activity.workspaceId, actorId);
+
+    if (userIds.length > 0) {
+      await this.prisma.activityFollow.createMany({
+        data: userIds.map((uid) => ({ activityId, userId: uid })),
+        skipDuplicates: true,
+      });
+    }
+
+    return this.getFollowers(activityId, actorId);
+  }
+
+  async batchUnfollow(activityId: string, userIds: string[], actorId: string) {
+    const activity = await this.prisma.activity.findUnique({
+      where: { id: activityId },
+      select: { workspaceId: true },
+    });
+    if (!activity) throw new NotFoundException('Không tìm thấy task');
+    await this.workspaceAccess.verifyAccess(activity.workspaceId, actorId);
+
+    if (userIds.length > 0) {
+      await this.prisma.activityFollow.deleteMany({
+        where: { activityId, userId: { in: userIds } },
+      });
+    }
+
+    return { message: 'Đã cập nhật danh sách theo dõi' };
+  }
+
+  // --- Semester Bind & Activity Logs ---
+
+  async linkSemester(activityId: string, semesterId: string, userId: string) {
+    const activity = await this.prisma.activity.findUnique({
+      where: { id: activityId },
+      select: { workspaceId: true },
+    });
+    if (!activity) throw new NotFoundException('Không tìm thấy task');
+    await this.workspaceAccess.verifyAccess(activity.workspaceId, userId);
+
+    const semester = await this.prisma.semester.findUnique({
+      where: { id: semesterId },
+      select: { id: true, name: true },
+    });
+    if (!semester) throw new NotFoundException('Không tìm thấy học kỳ');
+
+    const updated = await this.prisma.activity.update({
+      where: { id: activityId },
+      data: { semesterId },
+      include: {
+        semester: { select: { id: true, name: true, status: true } },
+      },
+    });
+
+    await this.prisma.activityLog.create({
+      data: {
+        activityId,
+        userId,
+        action: 'link_semester',
+        message: `Đã gắn hoạt động vào học kỳ "${semester.name}"`,
+      },
+    });
+
+    return updated;
+  }
+
+  async unlinkSemester(activityId: string, semesterId: string, userId: string) {
+    const activity = await this.prisma.activity.findUnique({
+      where: { id: activityId },
+      select: { workspaceId: true, semesterId: true },
+    });
+    if (!activity) throw new NotFoundException('Không tìm thấy task');
+    await this.workspaceAccess.verifyAccess(activity.workspaceId, userId);
+
+    if (activity.semesterId === semesterId) {
+      await this.prisma.activity.update({
+        where: { id: activityId },
+        data: { semesterId: null },
+      });
+    }
+
+    return { message: 'Đã bỏ liên kết học kỳ khỏi hoạt động' };
+  }
+
+  async getLogs(activityId: string, query: QueryActivityLogDto, userId: string) {
+    const activity = await this.prisma.activity.findUnique({
+      where: { id: activityId },
+      select: { workspaceId: true },
+    });
+    if (!activity) throw new NotFoundException('Không tìm thấy task');
+    await this.workspaceAccess.verifyAccess(activity.workspaceId, userId);
+
+    return this.prisma.activityLog.findMany({
+      where: {
+        activityId,
+        ...(query.action && { action: query.action }),
+      },
+      include: { user: { select: USER_SELECT } },
+      orderBy: { createdAt: 'desc' },
+      take: query.limit || 50,
     });
   }
 
@@ -484,7 +994,7 @@ export class ActivitiesService {
     if (!activity) throw new NotFoundException('Không tìm thấy task');
     await this.workspaceAccess.verifyAccess(activity.workspaceId, userId);
 
-    return this.prisma.activityComment.create({
+    const comment = await this.prisma.activityComment.create({
       data: {
         activityId,
         userId,
@@ -492,9 +1002,76 @@ export class ActivitiesService {
         parentCommentId: dto.parentCommentId,
       },
       include: {
-        user: { select: { id: true, name: true, email: true, avatar: true } },
+        user: { select: USER_SELECT },
+        replies: {
+          include: {
+            user: { select: USER_SELECT },
+            reactions: { include: { user: { select: USER_SELECT } } },
+          },
+        },
+        reactions: {
+          include: { user: { select: USER_SELECT } },
+        },
       },
     });
+
+    if (this.notificationsService) {
+      void this.notifyCommentWatchers(
+        activityId,
+        activity.workspaceId,
+        activity.name,
+        comment.user?.name || comment.user?.email || 'Thành viên',
+        dto.content,
+        userId,
+      ).catch(() => undefined);
+    }
+
+    return comment;
+  }
+
+  private async notifyCommentWatchers(
+    activityId: string,
+    workspaceId: string,
+    activityName: string,
+    actorName: string,
+    content: string,
+    actorId: string,
+  ) {
+    const [assignees, followers] = await Promise.all([
+      this.prisma.activityAssignee.findMany({
+        where: { activityId },
+        select: { userId: true },
+      }),
+      this.prisma.activityFollow.findMany({
+        where: { activityId },
+        select: { userId: true },
+      }),
+    ]);
+
+    const targets = Array.from(
+      new Set([
+        ...assignees.map((a) => a.userId),
+        ...followers.map((f) => f.userId),
+      ]),
+    ).filter((uid) => uid !== actorId);
+
+    const snippet = content.trim().slice(0, 140);
+    await Promise.all(
+      targets.map((targetId) =>
+        this.notificationsService!.notifyUser({
+          userId: targetId,
+          senderId: actorId,
+          title: `${actorName} đã bình luận trong "${activityName}"`,
+          message: snippet,
+          type: 'task_comment',
+          preferenceType: NotificationPreferenceType.task_comment,
+          data: { activityId, workspaceId },
+          actionPath: '/dashboard',
+          actionLabel: 'Xem trao đổi',
+          badge: 'Bình luận mới',
+        }),
+      ),
+    );
   }
 
   async removeComment(commentId: string, userId: string) {
