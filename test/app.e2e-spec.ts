@@ -141,6 +141,9 @@ describe('API Gateway Integration & FE OpenAPI Contract (e2e)', () => {
   const mockPrisma = {
     $connect: vi.fn().mockResolvedValue(undefined),
     $disconnect: vi.fn().mockResolvedValue(undefined),
+    $runCommandRaw: vi
+      .fn()
+      .mockRejectedValue(new Error('Use the mongodb provider')),
     $queryRaw: vi.fn().mockResolvedValue([{ '?column?': 1 }]),
     $queryRawUnsafe: vi.fn().mockResolvedValue([{ '?column?': 1 }]),
     user: {
@@ -151,6 +154,8 @@ describe('API Gateway Integration & FE OpenAPI Contract (e2e)', () => {
             where?.id ? (SEEDED_USERS.get(where.id) ?? null) : null,
           ),
         ),
+      findMany: vi.fn().mockResolvedValue([]),
+      count: vi.fn().mockResolvedValue(0),
     },
     tenant: {
       findMany: vi.fn().mockResolvedValue([]),
@@ -309,9 +314,13 @@ describe('API Gateway Integration & FE OpenAPI Contract (e2e)', () => {
       .set('Authorization', `Bearer ${tokens.GV}`)
       .expect(403);
     await request(app.getHttpServer())
-      .get('/api/v1/users')
+      .get('/api/v1/users/export')
       .set('Authorization', `Bearer ${tokens.GV}`)
       .expect(403);
+    await request(app.getHttpServer())
+      .get('/api/v1/users')
+      .set('Authorization', `Bearer ${tokens.GV}`)
+      .expect(200);
 
     const cnbmCronRes = await request(app.getHttpServer())
       .get('/api/v1/cron-jobs')

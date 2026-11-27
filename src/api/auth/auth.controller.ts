@@ -12,6 +12,7 @@ import { AuthService } from './auth.service';
 import { HttpStatusCode } from 'axios';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
+import { ForgotPasswordDto, ResetPasswordDto } from './dto/password-reset.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { ChangePasswordDto, UpdateProfileDto } from './dto/update-profile.dto';
 import { JwtAuthGuard } from '@/guards/jwt-auth.guard';
@@ -41,6 +42,20 @@ export class AuthController {
   @ApiOperation({ summary: 'api/v1/auth/refresh' })
   async refresh(@Body() dto: RefreshTokenDto) {
     return this.authService.refreshToken(dto);
+  }
+
+  @Post('forgot-password')
+  @HttpCode(HttpStatusCode.Ok)
+  @ApiOperation({ summary: 'Gửi email liên kết đặt lại mật khẩu' })
+  async forgotPassword(@Body() dto: ForgotPasswordDto) {
+    return this.authService.forgotPassword(dto);
+  }
+
+  @Post('reset-password')
+  @HttpCode(HttpStatusCode.Ok)
+  @ApiOperation({ summary: 'Đặt lại mật khẩu từ token email' })
+  async resetPassword(@Body() dto: ResetPasswordDto) {
+    return this.authService.resetPassword(dto);
   }
 
   @Post('logout')

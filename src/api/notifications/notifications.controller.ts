@@ -3,30 +3,58 @@ import {
   Controller,
   Delete,
   Get,
+  type MessageEvent,
   Param,
   Patch,
   Post,
   Query,
+  Sse,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
-import { JwtAuthGuard } from '@/guards/jwt-auth.guard';
+import type { Observable } from 'rxjs';
+import { WorkspaceAccessService } from '@/common/workspace-access.service';
 import { CurrentUser } from '@/decorators/current-user.decorator';
-import { NotificationsService } from './notifications.service';
+import { JwtAuthGuard } from '@/guards/jwt-auth.guard';
 import {
   CreateReminderDto,
   UpdateNotificationPreferencesDto,
 } from './dto/notification.dto';
+import { NotificationsService } from './notifications.service';
+import { RealtimeEventsService } from './realtime-events.service';
 
 @ApiTags('Notifications')
 @ApiBearerAuth('bearer')
 @UseGuards(JwtAuthGuard)
 @Controller('notifications')
 export class NotificationsController {
-  constructor(private readonly notificationsService: NotificationsService) {}
+  constructor(
+    private readonly notificationsService: NotificationsService,
+    private readonly realtimeEvents: RealtimeEventsService,
+    private readonly workspaceAccess: WorkspaceAccessService,
+  ) {}
+
+  @Sse('stream')
+  @ApiOperation({
+    summary: 'Luồng sự kiện thời gian thực (SSE) cho thông báo & workspace',
+  })
+  @ApiQuery({ name: 'workspaceId', required: false, type: String })
+  async stream(
+    @CurrentUser('id') userId: string,
+    @Query('workspaceId') workspaceId?: string,
+  ): Promise<Observable<MessageEvent>> {
+    let verifiedWorkspaceId: string | undefined;
+    if (workspaceId) {
+      await this.workspaceAccess.verifyAccess(workspaceId, userId);
+      verifiedWorkspaceId = workspaceId;
+    }
+    return this.realtimeEvents.subscribeUser(userId, verifiedWorkspaceId);
+  }
 
   @Get()
-  @ApiOperation({ summary: 'Lấy danh sách thông báo của người dùng kèm số lượng chưa đọc' })
+  @ApiOperation({
+    summary: 'Lấy danh sách thông báo của người dùng kèm số lượng chưa đọc',
+  })
   @ApiQuery({ name: 'isRead', required: false, type: Boolean })
   findAll(
     @CurrentUser('id') userId: string,

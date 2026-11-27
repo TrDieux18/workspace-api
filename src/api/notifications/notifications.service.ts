@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { NotificationPreferenceType } from '@prisma/client';
 import { PrismaService } from '@/prisma/prisma.service';
 import { MailService } from '@/mail/mail.service';
@@ -6,6 +6,7 @@ import {
   CreateReminderDto,
   UpdateNotificationPreferencesDto,
 } from './dto/notification.dto';
+import { RealtimeEventsService } from './realtime-events.service';
 
 const ALL_PREFERENCE_TYPES: NotificationPreferenceType[] = [
   NotificationPreferenceType.task_assigned,
@@ -35,6 +36,7 @@ export class NotificationsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly mailService: MailService,
+    @Optional() private readonly realtimeEvents?: RealtimeEventsService,
   ) {}
 
   async findAll(userId: string, isRead?: boolean) {
@@ -146,6 +148,8 @@ export class NotificationsService {
         data: params.data ?? undefined,
       },
     });
+
+    this.realtimeEvents?.emitNotification(params.userId, notification);
 
     let emailSent = false;
     let emailReason: string | undefined;

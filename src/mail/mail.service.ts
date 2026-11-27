@@ -158,6 +158,72 @@ export class MailService {
     });
   }
 
+  async sendPasswordResetEmail(params: {
+    to: string;
+    name?: string | null;
+    resetUrl: string;
+    expiresInLabel?: string;
+  }): Promise<SendEmailResult> {
+    const safeName = this.escapeHtml(params.name?.trim() || 'bạn');
+    const safeUrl = this.escapeHtml(params.resetUrl);
+    const safeExpiry = this.escapeHtml(params.expiresInLabel || '30 phút');
+
+    const html = `
+      <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e5e7eb; border-radius: 12px;">
+        <span style="display: inline-block; padding: 3px 10px; background: #ede9fe; color: #6d28d9; border-radius: 999px; font-size: 12px; font-weight: 600; margin-bottom: 12px;">Bảo mật tài khoản</span>
+        <h2 style="margin: 0 0 12px; color: #111827;">Đặt lại mật khẩu đăng nhập</h2>
+        <p style="color: #374151; line-height: 1.6;">
+          Xin chào <strong>${safeName}</strong>, chúng tôi nhận được yêu cầu đặt lại mật khẩu cho tài khoản của bạn.
+        </p>
+        <div style="margin: 24px 0;">
+          <a href="${safeUrl}" style="display: inline-block; padding: 10px 20px; background: #7c3aed; color: #ffffff; text-decoration: none; border-radius: 8px; font-weight: 600;">
+            Đặt lại mật khẩu
+          </a>
+        </div>
+        <p style="color: #6b7280; font-size: 13px; line-height: 1.5;">
+          Liên kết này có hiệu lực trong <strong>${safeExpiry}</strong> và chỉ sử dụng một lần. Nếu bạn không yêu cầu thay đổi mật khẩu, hãy bỏ qua email này.
+        </p>
+        <p style="color: #9ca3af; font-size: 12px;">
+          Nếu nút không hoạt động, mở liên kết sau: <a href="${safeUrl}">${safeUrl}</a>
+        </p>
+      </div>
+    `;
+
+    return this.sendEmail({
+      to: params.to,
+      subject: 'Yêu cầu đặt lại mật khẩu tài khoản CRM',
+      html,
+    });
+  }
+
+  async sendWelcomeEmail(params: {
+    to: string;
+    name?: string | null;
+  }): Promise<SendEmailResult> {
+    const safeName = this.escapeHtml(params.name?.trim() || 'bạn');
+    const safeUrl = this.escapeHtml(`${this.frontendUrl}/dashboard`);
+
+    const html = `
+      <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e5e7eb; border-radius: 12px;">
+        <h2 style="margin: 0 0 12px; color: #111827;">Chào mừng đến với CRM System</h2>
+        <p style="color: #374151; line-height: 1.6;">
+          Xin chào <strong>${safeName}</strong>, tài khoản của bạn đã được khởi tạo thành công. Bạn có thể bắt đầu quản lý công việc, tài liệu và lịch trình ngay hôm nay.
+        </p>
+        <div style="margin: 24px 0;">
+          <a href="${safeUrl}" style="display: inline-block; padding: 10px 20px; background: #7c3aed; color: #ffffff; text-decoration: none; border-radius: 8px; font-weight: 600;">
+            Truy cập Dashboard
+          </a>
+        </div>
+      </div>
+    `;
+
+    return this.sendEmail({
+      to: params.to,
+      subject: 'Chào mừng bạn đến với CRM System',
+      html,
+    });
+  }
+
   private escapeHtml(value: string): string {
     return value
       .replaceAll('&', '&amp;')

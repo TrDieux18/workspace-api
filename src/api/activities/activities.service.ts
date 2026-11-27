@@ -9,6 +9,7 @@ import {
 import { PrismaService } from '@/prisma/prisma.service';
 import { WorkspaceAccessService } from '@/common/workspace-access.service';
 import { NotificationsService } from '@/api/notifications/notifications.service';
+import { RealtimeEventsService } from '@/api/notifications/realtime-events.service';
 import {
   ActivityPriority,
   ActivityStatus,
@@ -51,6 +52,7 @@ export class ActivitiesService {
     private readonly prisma: PrismaService,
     private readonly workspaceAccess: WorkspaceAccessService,
     @Optional() private readonly notificationsService?: NotificationsService,
+    @Optional() private readonly realtimeEvents?: RealtimeEventsService,
   ) {}
 
   private async getAccessibleWorkspaceIds(userId: string): Promise<string[]> {
@@ -357,6 +359,15 @@ export class ActivitiesService {
       ).catch(() => undefined);
     }
 
+    if (created) {
+      this.realtimeEvents?.emitWorkspaceActivity(dto.workspaceId, {
+        action: 'created',
+        activityId: created.id,
+        workspaceId: dto.workspaceId,
+        actorId: userId,
+      });
+    }
+
     return created;
   }
 
@@ -372,7 +383,7 @@ export class ActivitiesService {
 
     await this.workspaceAccess.verifyAccess(activity.workspaceId, userId);
 
-    return this.prisma.$transaction(async (tx) => {
+    const updated = await this.prisma.$transaction(async (tx) => {
       let status = dto.status;
 
       if (dto.stageId && dto.stageId !== activity.stageId) {
@@ -450,6 +461,17 @@ export class ActivitiesService {
         },
       });
     });
+
+    if (updated) {
+      this.realtimeEvents?.emitWorkspaceActivity(activity.workspaceId, {
+        action: 'updated',
+        activityId: id,
+        workspaceId: activity.workspaceId,
+        actorId: userId,
+      });
+    }
+
+    return updated;
   }
 
   async move(id: string, dto: MoveActivityDto, userId: string) {
@@ -502,6 +524,13 @@ export class ActivitiesService {
       },
     });
 
+    this.realtimeEvents?.emitWorkspaceActivity(activity.workspaceId, {
+      action: 'moved',
+      activityId: id,
+      workspaceId: activity.workspaceId,
+      actorId: userId,
+    });
+
     return updated;
   }
 
@@ -512,7 +541,14 @@ export class ActivitiesService {
     }
     await this.workspaceAccess.verifyAccess(activity.workspaceId, userId);
 
-    return this.prisma.activity.delete({ where: { id } });
+    const deleted = await this.prisma.activity.delete({ where: { id } });
+    this.realtimeEvents?.emitWorkspaceActivity(activity.workspaceId, {
+      action: 'deleted',
+      activityId: id,
+      workspaceId: activity.workspaceId,
+      actorId: userId,
+    });
+    return deleted;
   }
 
   // --- Categories ---
@@ -1015,6 +1051,13 @@ export class ActivitiesService {
       },
     });
 
+    this.realtimeEvents?.emitWorkspaceActivity(activity.workspaceId, {
+      action: 'commented',
+      activityId,
+      workspaceId: activity.workspaceId,
+      actorId: userId,
+    });
+
     if (this.notificationsService) {
       void this.notifyCommentWatchers(
         activityId,
@@ -1029,6 +1072,15 @@ export class ActivitiesService {
     return comment;
   }
 
+  private extractMentionHandles(content: string): string[] {
+    const handles = new Set<string>();
+    const regex = /@([a-zA-Z0-9._-]{2,64})/g;
+    for (const match of content.matchAll(regex)) {
+      handles.add(match[1].toLowerCase());
+    }
+    return Array.from(handles);
+  }
+
   private async notifyCommentWatchers(
     activityId: string,
     workspaceId: string,
@@ -1037,6 +1089,34 @@ export class ActivitiesService {
     content: string,
     actorId: string,
   ) {
+    const handles = this.extractMentionHandles(content);
+    const mentionedUserIds = new Set<string>();
+
+    if (handles.length > 0) {
+      const handleSet = new Set(handles);
+      const members = await this.prisma.workspaceMember.findMany({
+        where: { workspaceId, status: WorkspaceMemberStatus.active },
+        select: {
+          user: { select: { id: true, username: true, email: true } },
+        },
+      });
+      for (const member of members) {
+        const memberUser = member.user;
+        if (!memberUser || memberUser.id === actorId) continue;
+        const username = memberUser.username?.trim().toLowerCase();
+        const emailPrefix = memberUser.email
+          ?.split('@')[0]
+          ?.trim()
+          .toLowerCase();
+        if (
+          (username && handleSet.has(username)) ||
+          (emailPrefix && handleSet.has(emailPrefix))
+        ) {
+          mentionedUserIds.add(memberUser.id);
+        }
+      }
+    }
+
     const [assignees, followers] = await Promise.all([
       this.prisma.activityAssignee.findMany({
         where: { activityId },
@@ -1048,16 +1128,31 @@ export class ActivitiesService {
       }),
     ]);
 
-    const targets = Array.from(
+    const watcherTargets = Array.from(
       new Set([
         ...assignees.map((a) => a.userId),
         ...followers.map((f) => f.userId),
       ]),
-    ).filter((uid) => uid !== actorId);
+    ).filter((uid) => uid !== actorId && !mentionedUserIds.has(uid));
 
     const snippet = content.trim().slice(0, 140);
-    await Promise.all(
-      targets.map((targetId) =>
+    await Promise.all([
+      ...Array.from(mentionedUserIds).map((targetId) =>
+        this.notificationsService!.notifyUser({
+          userId: targetId,
+          senderId: actorId,
+          title: `${actorName} đã nhắc đến bạn trong "${activityName}"`,
+          message: snippet,
+          type: 'task_mention',
+          preferenceType: NotificationPreferenceType.task_comment,
+          data: { activityId, workspaceId },
+          sendEmail: true,
+          actionPath: '/dashboard',
+          actionLabel: 'Xem trao đổi',
+          badge: 'Nhắc đến bạn',
+        }),
+      ),
+      ...watcherTargets.map((targetId) =>
         this.notificationsService!.notifyUser({
           userId: targetId,
           senderId: actorId,
@@ -1071,7 +1166,7 @@ export class ActivitiesService {
           badge: 'Bình luận mới',
         }),
       ),
-    );
+    ]);
   }
 
   async removeComment(commentId: string, userId: string) {

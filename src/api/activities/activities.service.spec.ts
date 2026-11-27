@@ -1,5 +1,9 @@
 import { ConflictException } from '@nestjs/common';
-import { ActivityStatus, ReactionType } from '@prisma/client';
+import {
+  ActivityStatus,
+  NotificationPreferenceType,
+  ReactionType,
+} from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { ActivitiesService } from './activities.service';
 import { ActivityExtrasService } from './activity-extras.service';
@@ -116,5 +120,90 @@ describe('Activities Phase 4 Services', () => {
     expect(stats.total).toBe(3);
     expect(stats.averageRating).toBe(4.5);
     expect(stats.distribution).toEqual({ 1: 0, 2: 0, 3: 0, 4: 1, 5: 2 });
+  });
+
+  it('notifies @mentioned workspace members once without duplicating task_comment', async () => {
+    const prisma = {
+      activity: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: 'act-1',
+          workspaceId: 'ws-1',
+          name: 'Chuẩn bị đề thi',
+        }),
+      },
+      activityComment: {
+        create: vi.fn().mockResolvedValue({
+          id: 'cmt-1',
+          user: { id: 'actor-1', name: 'An', email: 'an@crm.local' },
+        }),
+      },
+      workspaceMember: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            user: {
+              id: 'u-mentioned',
+              username: 'linhnt',
+              email: 'linhnt@crm.local',
+            },
+          },
+        ]),
+      },
+      activityAssignee: {
+        findMany: vi
+          .fn()
+          .mockResolvedValue([
+            { userId: 'u-mentioned' },
+            { userId: 'u-watcher' },
+          ]),
+      },
+      activityFollow: {
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+    };
+    const workspaceAccess = { verifyAccess: vi.fn().mockResolvedValue({}) };
+    const notificationsService = {
+      notifyUser: vi.fn().mockResolvedValue({ skipped: false, emailSent: true }),
+    };
+    const realtimeEvents = {
+      emitWorkspaceActivity: vi.fn(),
+    };
+
+    const service = new ActivitiesService(
+      prisma as never,
+      workspaceAccess as never,
+      notificationsService as never,
+      realtimeEvents as never,
+    );
+
+    await service.addComment(
+      'act-1',
+      { content: 'Nhờ @linhnt kiểm tra giúp câu 3 nhé' },
+      'actor-1',
+    );
+
+    await vi.waitFor(() => {
+      expect(notificationsService.notifyUser).toHaveBeenCalledTimes(2);
+    });
+
+    expect(realtimeEvents.emitWorkspaceActivity).toHaveBeenCalledWith('ws-1', {
+      action: 'commented',
+      activityId: 'act-1',
+      workspaceId: 'ws-1',
+      actorId: 'actor-1',
+    });
+    expect(notificationsService.notifyUser).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 'u-mentioned',
+        type: 'task_mention',
+        preferenceType: NotificationPreferenceType.task_comment,
+        sendEmail: true,
+      }),
+    );
+    expect(notificationsService.notifyUser).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 'u-watcher',
+        type: 'task_comment',
+      }),
+    );
   });
 });

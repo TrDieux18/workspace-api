@@ -1,16 +1,22 @@
+import { createHash } from 'node:crypto';
 import {
   BadRequestException,
-  Injectable,
   ConflictException,
+  Injectable,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { PrismaService } from '@/prisma/prisma.service';
+import { NotificationPreferenceType } from '@prisma/client';
 import * as argon2 from 'argon2';
+import { NotificationsService } from '@/api/notifications/notifications.service';
+import { MailService } from '@/mail/mail.service';
+import { PrismaService } from '@/prisma/prisma.service';
 import { LoginDto } from './dto/login.dto';
-import { RegisterDto } from './dto/register.dto';
+import { ForgotPasswordDto, ResetPasswordDto } from './dto/password-reset.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
+import { RegisterDto } from './dto/register.dto';
 import { ChangePasswordDto, UpdateProfileDto } from './dto/update-profile.dto';
 
 @Injectable()
@@ -19,6 +25,8 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    @Optional() private readonly mailService?: MailService,
+    @Optional() private readonly notificationsService?: NotificationsService,
   ) {}
 
   async register(dto: RegisterDto) {
@@ -47,6 +55,10 @@ export class AuthService {
         role: true,
       },
     });
+
+    void this.mailService
+      ?.sendWelcomeEmail({ to: user.email, name: user.name })
+      .catch(() => undefined);
 
     return this.generateTokens(user);
   }
@@ -120,6 +132,117 @@ export class AuthService {
     }
   }
 
+  async forgotPassword(dto: ForgotPasswordDto) {
+    const email = dto.email.trim().toLowerCase();
+    const user = await this.prisma.user.findUnique({
+      where: { email },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        password: true,
+        isActive: true,
+      },
+    });
+
+    if (user && user.isActive) {
+      const expiresIn =
+        this.configService.get<string>('AUTH_FORGOT_TOKEN_EXPIRES_IN') || '30m';
+      const token = this.jwtService.sign(
+        {
+          sub: user.id,
+          email: user.email,
+          purpose: 'reset_password',
+          fp: this.computePasswordFingerprint(user.password),
+        },
+        {
+          secret: this.getForgotSecret(),
+          expiresIn: expiresIn as any,
+        },
+      );
+
+      const frontendUrl = (
+        this.mailService?.getFrontendUrl() ||
+        this.configService.get<string>('FRONTEND_URL') ||
+        'http://localhost:3002'
+      ).replace(/\/+$/, '');
+
+      await this.mailService?.sendPasswordResetEmail({
+        to: user.email,
+        name: user.name,
+        resetUrl: `${frontendUrl}/reset-password?token=${encodeURIComponent(token)}`,
+        expiresInLabel: '30 phút',
+      });
+    }
+
+    return {
+      success: true,
+      message:
+        'Nếu email tồn tại trong hệ thống, liên kết đặt lại mật khẩu đã được gửi.',
+    };
+  }
+
+  async resetPassword(dto: ResetPasswordDto) {
+    let payload: { sub?: string; purpose?: string; fp?: string };
+    try {
+      payload = this.jwtService.verify(dto.token, {
+        secret: this.getForgotSecret(),
+      });
+    } catch {
+      throw new BadRequestException(
+        'Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn',
+      );
+    }
+
+    if (payload.purpose !== 'reset_password' || !payload.sub) {
+      throw new BadRequestException(
+        'Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn',
+      );
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: payload.sub },
+      select: { id: true, email: true, password: true, isActive: true },
+    });
+
+    if (
+      !user ||
+      !user.isActive ||
+      this.computePasswordFingerprint(user.password) !== payload.fp
+    ) {
+      throw new BadRequestException(
+        'Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn',
+      );
+    }
+
+    const hashedPassword = await argon2.hash(dto.newPassword);
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: { password: hashedPassword },
+    });
+
+    void this.notificationsService
+      ?.notifyUser({
+        userId: user.id,
+        title: 'Mật khẩu tài khoản vừa được đặt lại',
+        message:
+          'Mật khẩu của bạn vừa được thay đổi qua liên kết khôi phục. Nếu không phải bạn thực hiện, hãy liên hệ quản trị viên ngay.',
+        type: 'security',
+        preferenceType: NotificationPreferenceType.security,
+        sendEmail: true,
+        actionPath: '/dashboard/profile',
+        actionLabel: 'Kiểm tra bảo mật',
+        badge: 'Bảo mật',
+      })
+      .catch(() => undefined);
+
+    return {
+      success: true,
+      message:
+        'Đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới.',
+    };
+  }
+
   async updateProfile(userId: string, dto: UpdateProfileDto) {
     return this.prisma.user.update({
       where: { id: userId },
@@ -174,6 +297,21 @@ export class AuthService {
       success: true,
       message: 'Đổi mật khẩu thành công',
     };
+  }
+
+  private getForgotSecret(): string {
+    return (
+      this.configService.get<string>('AUTH_FORGOT_SECRET') ||
+      this.configService.get<string>('AUTH_JWT_SECRET') ||
+      'forgot_secret'
+    );
+  }
+
+  private computePasswordFingerprint(passwordHash: string | null): string {
+    return createHash('sha256')
+      .update(passwordHash || '')
+      .digest('hex')
+      .slice(0, 16);
   }
 
   private generateTokens(user: {

@@ -18,7 +18,7 @@ Tiền tố API mặc định: `/api/v1` (riêng `/api/health` là version-neutr
 
 | Module | Endpoints chính | Mô tả |
 |---|---|---|
-| **Auth** | `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `GET /auth/me`, `PATCH /auth/profile`, `PATCH /auth/change-password` | Xác thực Email/Password + JWT, cập nhật hồ sơ cá nhân & đổi mật khẩu |
+| **Auth** | `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `POST /auth/forgot-password`, `POST /auth/reset-password`, `GET /auth/me`, `PATCH /auth/profile`, `PATCH /auth/change-password` | Xác thực Email/Password + JWT, gửi email chào mừng & khôi phục mật khẩu qua Resend, cập nhật hồ sơ cá nhân |
 | **Users** | `GET /users`, `GET /users/all`, `POST /users`, `GET/PATCH/DELETE /users/:id`, `PATCH /users/:id/toggle-active`, `POST /users/import`, `GET /users/export` | Quản lý người dùng theo phân cấp role (`SUPERADMIN > CNBM > TM > GV`), tự khởi tạo workspace cá nhân, Import/Export Excel |
 | **Semesters** | `GET /semesters`, `GET /semesters/active`, `GET/POST/PATCH/DELETE /semesters/:id`, `POST /semesters/:id/blocks`, `DELETE /semesters/:id/blocks/:blockId` | Quản lý học kỳ, kiểm tra trùng thời gian, đảm bảo tối đa 1 học kỳ `Ongoing`, quản lý Block |
 | **Workspaces** | `GET/POST /workspaces`, `GET/PATCH/DELETE /workspaces/:id`, `invite`, `invitations`, `verify-invite/:token`, `request-join`, `join-requests`, `members/:userId/role`, `transfer-ownership`, `leave`, `avatar`, `view-settings` | Quản lý không gian làm việc, lời mời token HMAC, yêu cầu tham gia, phân quyền thành viên |
@@ -26,7 +26,7 @@ Tiền tố API mặc định: `/api/v1` (riêng `/api/health` là version-neutr
 | **Activities** | `GET/POST/PATCH/DELETE /activities`, `filter`, `move`, `category`, `sub-activities`, `progress`, `assignees`, `participants`, `follows`, `comments/replies/reactions`, `links` (metadata preview), `files`, `feedback`, `event-feedback` (public), `logs` | Toàn bộ nghiệp vụ Task/Event, cộng tác nhóm, phản hồi sự kiện và nhật ký thay đổi |
 | **Upload & Files** | `POST /upload/file`, `POST /upload/multi`, `GET /files`, `GET /files/user/:userId`, `DELETE /files/:id` | Upload Cloudinary qua memory stream & quản lý metadata file |
 | **Documents & Exam Bank** | `GET/POST/PATCH/DELETE /documents/folders`, `folders/:id/random`, `documents`, `documents/public/:id`, `:id/download`, `history` | Cây thư mục lồng nhau, ngân hàng đề thi ngẫu nhiên, chia sẻ công khai và thống kê tải xuống |
-| **Notifications** | `GET /notifications`, `preferences`, `read`, `read-all`, `clear-all`, `reminder`, `DELETE /notifications/:id` | Thông báo trong ứng dụng kèm gửi email qua Resend theo cấu hình cá nhân |
+| **Notifications** | `GET /notifications`, `Sse /notifications/stream`, `preferences`, `read`, `read-all`, `clear-all`, `reminder`, `DELETE /notifications/:id` | Thông báo trong ứng dụng, đẩy thời gian thực (SSE), `@mention` & gửi email qua Resend theo cấu hình cá nhân |
 | **Exam Schedules** | `GET /exam-schedules`, `GET /exam-schedules/template`, `POST /exam-schedules`, `import`, `import-url`, `DELETE /exam-schedules/:id` | Quản lý lịch thi và import Excel/URL |
 | **Tenants** | `GET/POST/PATCH/DELETE /tenants`, `PATCH /tenants/:id/toggle-status` | Quản lý đơn vị / cơ sở (`SUPERADMIN`) theo mô hình shared-schema tenancy |
 | **Background Cron Jobs** | `GET /cron-jobs`, `POST /cron-jobs/:name/run`, `PATCH /cron-jobs/:name/toggle` | 5 tác vụ định kỳ (`task-deadlines`, `semester-status-sync`, `exam-schedule-reminder`, `weekly-digest`, `notification-cleanup`) |
@@ -101,3 +101,5 @@ yarn format     # Format code bằng Prettier
 - [x] **Phase 4**: Mở rộng `WorkspacesModule` (invitations, join requests, transfer ownership) & `ActivitiesModule` (subtasks, links, files, feedback, logs)
 - [x] **Phase 5**: `Notifications` nâng cao (Resend email + preferences), Cron `@nestjs/schedule`, `ExamSchedulesModule`, `TenantsModule`
 - [x] **Phase 6**: Kiểm thử tích hợp, đối chiếu hợp đồng OpenAPI `/api-docs-json`, hoàn thiện session auto-refresh & kiểm tra đồng bộ PostgreSQL
+- [x] **Mở rộng Auth & Realtime**: Quên/đặt lại mật khẩu + welcome email (Resend), luồng SSE `/notifications/stream` và `@mention` thành viên trong bình luận
+- [ ] **Định hướng tiếp theo**: Xem [ROADMAP_BACKLOG.md](../ROADMAP_BACKLOG.md)
