@@ -46,7 +46,7 @@ export class AuthController {
   @Post('logout')
   @HttpCode(HttpStatusCode.Ok)
   @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth()
+  @ApiBearerAuth('bearer')
   @ApiOperation({ summary: 'api/v1/auth/logout' })
   async logout() {
     return {
@@ -58,7 +58,7 @@ export class AuthController {
   @Get('me')
   @HttpCode(HttpStatusCode.Ok)
   @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth()
+  @ApiBearerAuth('bearer')
   @ApiOperation({ summary: 'api/v1/auth/me' })
   async getMe(@CurrentUser() user: unknown) {
     return {
@@ -70,7 +70,7 @@ export class AuthController {
   @Patch('profile')
   @HttpCode(HttpStatusCode.Ok)
   @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth()
+  @ApiBearerAuth('bearer')
   @ApiOperation({ summary: 'api/v1/auth/profile' })
   async updateProfile(
     @CurrentUser('id') userId: string,
@@ -86,7 +86,7 @@ export class AuthController {
   @Patch('change-password')
   @HttpCode(HttpStatusCode.Ok)
   @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth()
+  @ApiBearerAuth('bearer')
   @ApiOperation({ summary: 'api/v1/auth/change-password' })
   async changePassword(
     @CurrentUser('id') userId: string,

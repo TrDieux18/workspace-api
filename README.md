@@ -1,30 +1,35 @@
 # API Gateway
 
-Backend API thế hệ mới cho hệ thống quản lý công việc, hoạt động và tài liệu, xây dựng trên **NestJS 12**, **Prisma 6**, **PostgreSQL** và **Scalar OpenAPI**.
+Backend API thế hệ mới cho hệ thống quản lý công việc, hoạt động, học kỳ, lịch thi và tài liệu, xây dựng trên **NestJS 12**, **Prisma 6**, **PostgreSQL** và **Scalar OpenAPI**.
 
 ## Công nghệ sử dụng
 
 - **Framework**: NestJS 12 (`@nestjs/platform-express`, TypeScript)
 - **ORM & Database**: Prisma 6 + PostgreSQL (23 domain models tại `prisma/schema.prisma`)
 - **Xác thực & Phân quyền**: Passport JWT (`JwtAuthGuard`), Argon2 (`argon2`), RBAC (`RolesGuard` + `@Roles()`), `WorkspaceAccessService`
-- **Tài liệu API**: Swagger / Scalar OpenAPI (`/api-docs`)
+- **Lưu trữ & Email**: Cloudinary (`CloudinaryModule`), Resend HTTP API (`MailModule`), `@nestjs/schedule` (`BackgroundModule`)
+- **Tài liệu API**: Swagger / Scalar OpenAPI (`/api-docs`, spec JSON tại `/api-docs-json`)
 - **Xử lý dữ liệu & Bảo mật**: `class-validator`, `class-transformer`, `helmet`, `compression`, `express-rate-limit`, `xlsx`
-- **Kiểm thử & Lint**: Vitest, Supertest, Oxlint (`oxlint --type-aware`), Prettier
+- **Kiểm thử & Lint**: Vitest (unit + E2E), Supertest, Oxlint (`oxlint --type-aware`), Prettier
 
 ## Kiến trúc & Module đã triển khai
 
-Tiền tố API mặc định: `/api/v1` (riêng `/api/health` là version-neutral).
+Tiền tố API mặc định: `/api/v1` (riêng `/api/health` là version-neutral, `/api-docs` & `/api-docs-json` phục vụ tài liệu OpenAPI).
 
 | Module | Endpoints chính | Mô tả |
 |---|---|---|
 | **Auth** | `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `GET /auth/me`, `PATCH /auth/profile`, `PATCH /auth/change-password` | Xác thực Email/Password + JWT, cập nhật hồ sơ cá nhân & đổi mật khẩu |
 | **Users** | `GET /users`, `GET /users/all`, `POST /users`, `GET/PATCH/DELETE /users/:id`, `PATCH /users/:id/toggle-active`, `POST /users/import`, `GET /users/export` | Quản lý người dùng theo phân cấp role (`SUPERADMIN > CNBM > TM > GV`), tự khởi tạo workspace cá nhân, Import/Export Excel |
 | **Semesters** | `GET /semesters`, `GET /semesters/active`, `GET/POST/PATCH/DELETE /semesters/:id`, `POST /semesters/:id/blocks`, `DELETE /semesters/:id/blocks/:blockId` | Quản lý học kỳ, kiểm tra trùng thời gian, đảm bảo tối đa 1 học kỳ `Ongoing`, quản lý Block |
-| **Workspaces** | `GET/POST /workspaces`, `GET/PATCH/DELETE /workspaces/:id`, `GET/POST/DELETE /workspaces/:id/members`, `PATCH /workspaces/:id/view-settings` | Quản lý không gian làm việc, thành viên và cấu hình hiển thị |
+| **Workspaces** | `GET/POST /workspaces`, `GET/PATCH/DELETE /workspaces/:id`, `invite`, `invitations`, `verify-invite/:token`, `request-join`, `join-requests`, `members/:userId/role`, `transfer-ownership`, `leave`, `avatar`, `view-settings` | Quản lý không gian làm việc, lời mời token HMAC, yêu cầu tham gia, phân quyền thành viên |
 | **Stages** | `GET/POST/PATCH/DELETE /stages`, `POST /stages/reorder` | Quản lý các cột quy trình Kanban |
-| **Activities** | `GET/POST/PATCH/DELETE /activities`, `PATCH /activities/:id/move`, checklists, checklist items, comments | Quản lý công việc, di chuyển cột, checklist và bình luận |
-| **Documents** | `GET/POST/DELETE /documents/folders`, `GET/POST/PATCH/DELETE /documents` | Quản lý thư mục và tài liệu |
-| **Notifications** | `GET /notifications`, `PATCH /notifications/:id/read`, `PATCH /notifications/read-all`, `DELETE /notifications/:id` | Danh sách thông báo, đánh dấu đã đọc và xóa mềm |
+| **Activities** | `GET/POST/PATCH/DELETE /activities`, `filter`, `move`, `category`, `sub-activities`, `progress`, `assignees`, `participants`, `follows`, `comments/replies/reactions`, `links` (metadata preview), `files`, `feedback`, `event-feedback` (public), `logs` | Toàn bộ nghiệp vụ Task/Event, cộng tác nhóm, phản hồi sự kiện và nhật ký thay đổi |
+| **Upload & Files** | `POST /upload/file`, `POST /upload/multi`, `GET /files`, `GET /files/user/:userId`, `DELETE /files/:id` | Upload Cloudinary qua memory stream & quản lý metadata file |
+| **Documents & Exam Bank** | `GET/POST/PATCH/DELETE /documents/folders`, `folders/:id/random`, `documents`, `documents/public/:id`, `:id/download`, `history` | Cây thư mục lồng nhau, ngân hàng đề thi ngẫu nhiên, chia sẻ công khai và thống kê tải xuống |
+| **Notifications** | `GET /notifications`, `preferences`, `read`, `read-all`, `clear-all`, `reminder`, `DELETE /notifications/:id` | Thông báo trong ứng dụng kèm gửi email qua Resend theo cấu hình cá nhân |
+| **Exam Schedules** | `GET /exam-schedules`, `GET /exam-schedules/template`, `POST /exam-schedules`, `import`, `import-url`, `DELETE /exam-schedules/:id` | Quản lý lịch thi và import Excel/URL |
+| **Tenants** | `GET/POST/PATCH/DELETE /tenants`, `PATCH /tenants/:id/toggle-status` | Quản lý đơn vị / cơ sở (`SUPERADMIN`) theo mô hình shared-schema tenancy |
+| **Background Cron Jobs** | `GET /cron-jobs`, `POST /cron-jobs/:name/run`, `PATCH /cron-jobs/:name/toggle` | 5 tác vụ định kỳ (`task-deadlines`, `semester-status-sync`, `exam-schedule-reminder`, `weekly-digest`, `notification-cleanup`) |
 | **Health** | `GET /api/health`, `GET /api/health/ready` | Kiểm tra trạng thái sống & kết nối database |
 
 ### Hạ tầng dùng chung
@@ -51,10 +56,12 @@ Tiền tố API mặc định: `/api/v1` (riêng `/api/health` là version-neutr
    ```bash
    cp .env.example .env
    ```
-   Các biến quan trọng trong `.env`:
+   Các biến quan trọng trong `.env` (tham khảo `.env.example`):
    - `APP_PORT=3000`, `API_PREFIX=api`, `APP_CORS_ORIGIN=http://localhost:3002,http://localhost:3000`
-   - `DATABASE_URL="postgresql://user:password@localhost:5432/db_name?schema=public"`
+   - `DATABASE_URL`
    - `AUTH_JWT_SECRET`, `AUTH_JWT_TOKEN_EXPIRES_IN`, `AUTH_REFRESH_SECRET`, `AUTH_REFRESH_TOKEN_EXPIRES_IN`
+   - `CLOUDINARY_URL`, `RESEND_API_KEY`, `RESEND_FROM`, `FRONTEND_URL`
+   - `CRON_ENABLED=true`, `CRON_TIMEZONE=Asia/Ho_Chi_Minh`
 
 3. **Sinh Prisma Client**:
    ```bash
@@ -72,6 +79,7 @@ Tiền tố API mặc định: `/api/v1` (riêng `/api/health` là version-neutr
    ```
    - API Base URL: `http://localhost:3000/api/v1`
    - Scalar API Docs: `http://localhost:3000/api-docs`
+   - OpenAPI Spec JSON: `http://localhost:3000/api-docs-json`
 
 ## Scripts
 
@@ -81,7 +89,7 @@ yarn build      # Build NestJS
 yarn lint       # Kiểm tra bằng oxlint --type-aware
 yarn test       # Chạy unit tests bằng Vitest
 yarn test:cov   # Chạy test kèm coverage
-yarn test:e2e   # Chạy E2E tests
+yarn test:e2e   # Chạy kiểm thử tích hợp & kiểm tra hợp đồng OpenAPI (Supertest + Vitest)
 yarn format     # Format code bằng Prettier
 ```
 
@@ -89,7 +97,7 @@ yarn format     # Format code bằng Prettier
 
 - [x] **Phase 1**: Hạ tầng dùng chung (`WorkspaceAccessService`, `RolesGuard`, `GlobalExceptionFilter`), `auth/logout`, `auth/profile`, `auth/change-password`
 - [x] **Phase 2**: `UsersModule` (RBAC, Import/Export Excel) & `SemestersModule` (CRUD, Blocks, validation)
-- [ ] **Phase 3**: `UploadModule` (Cloudinary), `FilesModule`, nâng cấp `DocumentsModule` (Exam Bank, download, history)
-- [ ] **Phase 4**: Mở rộng `WorkspacesModule` (invitations, join requests, transfer ownership) & `ActivitiesModule` (subtasks, links, files, feedback, logs)
-- [ ] **Phase 5**: `Notifications` nâng cao, Cron `@nestjs/schedule`, `ExamSchedulesModule`, `TenantsModule`
-- [ ] **Phase 6**: Kiểm thử tích hợp toàn phần & tối ưu vận hành
+- [x] **Phase 3**: `UploadModule` (Cloudinary), `FilesModule`, nâng cấp `DocumentsModule` (Exam Bank, download, history)
+- [x] **Phase 4**: Mở rộng `WorkspacesModule` (invitations, join requests, transfer ownership) & `ActivitiesModule` (subtasks, links, files, feedback, logs)
+- [x] **Phase 5**: `Notifications` nâng cao (Resend email + preferences), Cron `@nestjs/schedule`, `ExamSchedulesModule`, `TenantsModule`
+- [x] **Phase 6**: Kiểm thử tích hợp, đối chiếu hợp đồng OpenAPI `/api-docs-json`, hoàn thiện session auto-refresh & kiểm tra đồng bộ PostgreSQL

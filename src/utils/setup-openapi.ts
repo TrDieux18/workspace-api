@@ -1,9 +1,9 @@
 import { type INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { DocumentBuilder, type OpenAPIObject, SwaggerModule } from '@nestjs/swagger';
 import { apiReference } from '@scalar/nestjs-api-reference';
 
-export function setupOpenApi(app: INestApplication): void {
+export function setupOpenApi(app: INestApplication): OpenAPIObject {
   const configService = app.get(ConfigService);
   const appName = configService.get<string>('app.name', 'CRM API Gateway');
 
@@ -31,6 +31,14 @@ export function setupOpenApi(app: INestApplication): void {
 
   const document = SwaggerModule.createDocument(app, config);
 
+  const httpAdapter = app.getHttpAdapter();
+  httpAdapter.get(
+    '/api-docs-json',
+    (_req: unknown, res: { json: (body: unknown) => void }) => {
+      res.json(document);
+    },
+  );
+
   // 2. Render giao diện OpenAPI bằng Scalar với Dark Mode & Modern Sidebar
   app.use(
     '/api-docs',
@@ -48,4 +56,6 @@ export function setupOpenApi(app: INestApplication): void {
       pageTitle: `${appName} - API Reference`,
     }),
   );
+
+  return document;
 }
