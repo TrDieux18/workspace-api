@@ -353,7 +353,7 @@ model ExamSchedule {
 }
 
 // ==========================================
-// 5. CORE CRM: ACTIVITIES DOMAIN
+// 5. CORE WORKSPACE: ACTIVITIES DOMAIN
 // ==========================================
 
 model ActivityCategory {

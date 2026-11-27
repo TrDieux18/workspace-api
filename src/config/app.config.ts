@@ -11,7 +11,7 @@ class EnvironmentVariablesValidator {
 
   @IsString()
   @IsOptional()
-  APP_NAME: string = 'CRM API Gateway';
+  APP_NAME: string = 'PTIT API Gateway';
 
   @IsString()
   @IsOptional()

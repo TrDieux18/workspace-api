@@ -19,7 +19,7 @@ describe('FilesService', () => {
     const cloudinary = {
       uploadFile: vi.fn().mockResolvedValue({
         url: 'https://res.cloudinary.com/demo/image/upload/v1/test.pdf',
-        publicId: 'crm-uploads/test',
+        publicId: 'ptit-uploads/test',
         resourceType: 'raw',
         format: 'pdf',
         bytes: 1234,
@@ -72,14 +72,14 @@ describe('FilesService', () => {
       id: 'file-1',
       uploadedBy: 'user-1',
       workspaceId: null,
-      metadata: { publicId: 'crm-uploads/test', resourceType: 'raw' },
+      metadata: { publicId: 'ptit-uploads/test', resourceType: 'raw' },
     });
 
     const res = await service.remove('file-1', 'user-1');
     expect(prisma.file.update).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: 'file-1' } }),
     );
-    expect(cloudinary.deleteFile).toHaveBeenCalledWith('crm-uploads/test', 'raw');
+    expect(cloudinary.deleteFile).toHaveBeenCalledWith('ptit-uploads/test', 'raw');
     expect(res.success).toBe(true);
   });
 });

@@ -16,7 +16,7 @@ describe('MailService', () => {
     const service = new MailService(configService as never);
     const result = await service.sendWorkspaceInvitation({
       to: 'user@example.com',
-      workspaceName: 'FPT Lab',
+      workspaceName: 'PTIT Lab',
       inviterName: 'Admin',
       inviteUrl: 'http://localhost:3002/invite-members/abc',
     });
@@ -30,8 +30,8 @@ describe('MailService', () => {
     const configService = {
       get: vi.fn((key: string) => {
         if (key === 'RESEND_API_KEY') return 're_test_123';
-        if (key === 'RESEND_FROM') return 'CRM <onboarding@resend.dev>';
-        if (key === 'FRONTEND_URL') return 'https://crm.example.com/';
+        if (key === 'RESEND_FROM') return 'PTIT Workspace <onboarding@resend.dev>';
+        if (key === 'FRONTEND_URL') return 'https://portal.ptit.edu.vn/';
         return undefined;
       }),
     };
@@ -46,11 +46,11 @@ describe('MailService', () => {
       to: 'member@example.com',
       workspaceName: 'AI Club',
       inviterName: 'Lead',
-      inviteUrl: 'https://crm.example.com/invite-members/tok',
+      inviteUrl: 'https://portal.ptit.edu.vn/invite-members/tok',
       role: 'admin',
     });
 
-    expect(service.getFrontendUrl()).toBe('https://crm.example.com');
+    expect(service.getFrontendUrl()).toBe('https://portal.ptit.edu.vn');
     expect(res).toEqual({ sent: true, id: 'email_99' });
     expect(fetchSpy).toHaveBeenCalledWith(
       'https://api.resend.com/emails',

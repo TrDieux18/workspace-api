@@ -68,7 +68,7 @@ export class CloudinaryService implements OnModuleInit {
     } = {},
   ): Promise<CloudinaryUploadResult> {
     const uploadOptions: UploadApiOptions = {
-      folder: options.folder || 'crm-uploads',
+      folder: options.folder || 'ptit-uploads',
       resource_type: options.resourceType || 'auto',
       ...(options.publicId && { public_id: options.publicId }),
     };

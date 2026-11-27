@@ -43,7 +43,7 @@ describe('AuthService password reset flow', () => {
       notificationsService as never,
     );
 
-    const res = await service.forgotPassword({ email: 'missing@crm.local' });
+    const res = await service.forgotPassword({ email: 'missing@ptit.edu.vn' });
     expect(res.success).toBe(true);
     expect(mailService.sendPasswordResetEmail).not.toHaveBeenCalled();
   });
@@ -59,7 +59,7 @@ describe('AuthService password reset flow', () => {
         findUnique: vi.fn().mockImplementation(() =>
           Promise.resolve({
             id: 'user-1',
-            email: 'teacher@crm.local',
+            email: 'teacher@ptit.edu.vn',
             name: 'Teacher',
             password: currentHash,
             isActive: true,
@@ -82,7 +82,7 @@ describe('AuthService password reset flow', () => {
       notificationsService as never,
     );
 
-    await service.forgotPassword({ email: 'Teacher@crm.local' });
+    await service.forgotPassword({ email: 'Teacher@ptit.edu.vn' });
     expect(mailService.sendPasswordResetEmail).toHaveBeenCalledTimes(1);
 
     const callArg = mailService.sendPasswordResetEmail.mock.calls[0][0] as {

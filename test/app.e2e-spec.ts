@@ -41,7 +41,7 @@ const SEEDED_USERS = new Map<
     'user-superadmin',
     {
       id: 'user-superadmin',
-      email: 'superadmin@crm.local',
+      email: 'superadmin@ptit.edu.vn',
       username: 'superadmin',
       name: 'Super Admin',
       phone: null,
@@ -59,7 +59,7 @@ const SEEDED_USERS = new Map<
     'user-cnbm',
     {
       id: 'user-cnbm',
-      email: 'cnbm@crm.local',
+      email: 'cnbm@ptit.edu.vn',
       username: 'cnbm',
       name: 'Chu nhiem Bo mon',
       phone: null,
@@ -77,7 +77,7 @@ const SEEDED_USERS = new Map<
     'user-gv',
     {
       id: 'user-gv',
-      email: 'gv@crm.local',
+      email: 'gv@ptit.edu.vn',
       username: 'gv',
       name: 'Giang vien',
       phone: null,
@@ -207,17 +207,17 @@ describe('API Gateway Integration & FE OpenAPI Contract (e2e)', () => {
     tokens = {
       SUPERADMIN: jwtService.sign({
         sub: 'user-superadmin',
-        email: 'superadmin@crm.local',
+        email: 'superadmin@ptit.edu.vn',
         role: UserRole.SUPERADMIN,
       }),
       CNBM: jwtService.sign({
         sub: 'user-cnbm',
-        email: 'cnbm@crm.local',
+        email: 'cnbm@ptit.edu.vn',
         role: UserRole.CNBM,
       }),
       GV: jwtService.sign({
         sub: 'user-gv',
-        email: 'gv@crm.local',
+        email: 'gv@ptit.edu.vn',
         role: UserRole.GV,
       }),
     };

@@ -31,7 +31,7 @@ export class FilesService {
     }
 
     const uploaded = await this.cloudinaryService.uploadFile(file, {
-      folder: options?.folder || 'crm-uploads',
+      folder: options?.folder || 'ptit-uploads',
       resourceType: 'auto',
     });
 

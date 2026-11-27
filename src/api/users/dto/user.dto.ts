@@ -23,7 +23,7 @@ export class CreateUserDto {
   @MaxLength(255)
   name!: string;
 
-  @ApiProperty({ example: 'nguyenvana@fpt.edu.vn' })
+  @ApiProperty({ example: 'nguyenvana@ptit.edu.vn' })
   @IsEmail()
   @MaxLength(255)
   email!: string;

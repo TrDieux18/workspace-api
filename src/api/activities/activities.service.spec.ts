@@ -109,9 +109,9 @@ describe('Activities Phase 4 Services', () => {
 
     await expect(
       extras.createEventFeedback('evt-1', {
-        email: 'sv@fpt.edu.vn',
+        email: 'sv@stu.ptit.edu.vn',
         fullName: 'Sinh Vien',
-        studentId: 'PH12345',
+        studentId: 'B22DCCN101',
         rating: 5,
       }),
     ).rejects.toThrow(ConflictException);
@@ -134,7 +134,7 @@ describe('Activities Phase 4 Services', () => {
       activityComment: {
         create: vi.fn().mockResolvedValue({
           id: 'cmt-1',
-          user: { id: 'actor-1', name: 'An', email: 'an@crm.local' },
+          user: { id: 'actor-1', name: 'An', email: 'an@ptit.edu.vn' },
         }),
       },
       workspaceMember: {
@@ -143,7 +143,7 @@ describe('Activities Phase 4 Services', () => {
             user: {
               id: 'u-mentioned',
               username: 'linhnt',
-              email: 'linhnt@crm.local',
+              email: 'linhnt@ptit.edu.vn',
             },
           },
         ]),

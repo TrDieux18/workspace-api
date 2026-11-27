@@ -22,13 +22,16 @@ export class QueryTenantDto {
 }
 
 export class CreateTenantDto {
-  @ApiProperty({ description: 'Mã đơn vị duy nhất', example: 'FPT_HN' })
+  @ApiProperty({ description: 'Mã đơn vị duy nhất', example: 'PTIT_HN' })
   @IsString()
   @IsNotEmpty({ message: 'Mã đơn vị không được để trống' })
   @MaxLength(100)
   code: string;
 
-  @ApiProperty({ description: 'Tên đơn vị / cơ sở', example: 'FPT Polytechnic Hà Nội' })
+  @ApiProperty({
+    description: 'Tên đơn vị / cơ sở',
+    example: 'Học viện Công nghệ Bưu chính Viễn thông - Cơ sở Hà Nội',
+  })
   @IsString()
   @IsNotEmpty({ message: 'Tên đơn vị không được để trống' })
   @MaxLength(255)

@@ -11,9 +11,9 @@ describe('TenantsService', () => {
         findFirst: vi.fn().mockResolvedValue(null),
         create: vi.fn().mockResolvedValue({
           id: 't-1',
-          code: 'FPT_HN',
-          name: 'FPT HN',
-          schemaName: 'tenant_fpt_hn',
+          code: 'PTIT_HN',
+          name: 'PTIT HN',
+          schemaName: 'tenant_ptit_hn',
           status: TenantStatus.active,
         }),
         update: vi.fn().mockResolvedValue({
@@ -32,17 +32,17 @@ describe('TenantsService', () => {
     const { service, prisma } = createDeps();
 
     const created = await service.create({
-      code: 'fpt_hn',
-      name: 'FPT HN',
+      code: 'ptit_hn',
+      name: 'PTIT HN',
       address: 'Hà Nội',
     });
 
-    expect(created.code).toBe('FPT_HN');
+    expect(created.code).toBe('PTIT_HN');
     expect(prisma.tenant.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          code: 'FPT_HN',
-          schemaName: 'tenant_fpt_hn',
+          code: 'PTIT_HN',
+          schemaName: 'tenant_ptit_hn',
         }),
       }),
     );
@@ -53,7 +53,7 @@ describe('TenantsService', () => {
     prisma.tenant.findFirst.mockResolvedValueOnce({ id: 't-existing' });
 
     await expect(
-      service.create({ code: 'FPT_HN', name: 'Duplicate' }),
+      service.create({ code: 'PTIT_HN', name: 'Duplicate' }),
     ).rejects.toThrow(ConflictException);
 
     prisma.tenant.findFirst.mockResolvedValueOnce({

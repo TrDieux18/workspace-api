@@ -29,7 +29,7 @@ export class MailService {
     this.fromEmail =
       this.configService.get<string>('RESEND_FROM') ||
       process.env.RESEND_FROM ||
-      'CRM System <onboarding@resend.dev>';
+      'PTIT Workspace <onboarding@resend.dev>';
     this.frontendUrl = (
       this.configService.get<string>('FRONTEND_URL') ||
       process.env.FRONTEND_URL ||
@@ -133,7 +133,7 @@ export class MailService {
       ? `${this.frontendUrl}${params.actionPath.startsWith('/') ? params.actionPath : `/${params.actionPath}`}`
       : null;
     const safeActionUrl = actionUrl ? this.escapeHtml(actionUrl) : null;
-    const safeActionLabel = this.escapeHtml(params.actionLabel || 'Mở trong CRM');
+    const safeActionLabel = this.escapeHtml(params.actionLabel || 'Mở trong PTIT Workspace');
 
     const html = `
       <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e5e7eb; border-radius: 12px;">
@@ -146,7 +146,7 @@ export class MailService {
             : ''
         }
         <p style="color: #9ca3af; font-size: 12px; margin: 16px 0 0;">
-          Email tự động từ CRM System. Bạn có thể điều chỉnh tùy chọn nhận thông báo trong phần Cài đặt.
+          Email tự động từ PTIT Workspace. Bạn có thể điều chỉnh tùy chọn nhận thông báo trong phần Cài đặt.
         </p>
       </div>
     `;
@@ -191,7 +191,7 @@ export class MailService {
 
     return this.sendEmail({
       to: params.to,
-      subject: 'Yêu cầu đặt lại mật khẩu tài khoản CRM',
+      subject: 'Yêu cầu đặt lại mật khẩu tài khoản PTIT Workspace',
       html,
     });
   }
@@ -205,7 +205,7 @@ export class MailService {
 
     const html = `
       <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e5e7eb; border-radius: 12px;">
-        <h2 style="margin: 0 0 12px; color: #111827;">Chào mừng đến với CRM System</h2>
+        <h2 style="margin: 0 0 12px; color: #111827;">Chào mừng đến với PTIT Workspace</h2>
         <p style="color: #374151; line-height: 1.6;">
           Xin chào <strong>${safeName}</strong>, tài khoản của bạn đã được khởi tạo thành công. Bạn có thể bắt đầu quản lý công việc, tài liệu và lịch trình ngay hôm nay.
         </p>
@@ -219,7 +219,7 @@ export class MailService {
 
     return this.sendEmail({
       to: params.to,
-      subject: 'Chào mừng bạn đến với CRM System',
+      subject: 'Chào mừng bạn đến với PTIT Workspace',
       html,
     });
   }

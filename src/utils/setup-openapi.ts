@@ -5,7 +5,7 @@ import { apiReference } from '@scalar/nestjs-api-reference';
 
 export function setupOpenApi(app: INestApplication): OpenAPIObject {
   const configService = app.get(ConfigService);
-  const appName = configService.get<string>('app.name', 'CRM API Gateway');
+  const appName = configService.get<string>('app.name', 'PTIT API Gateway');
 
   const port = configService.get<number>('app.port', 3000);
   const appUrl = configService.get<string>('app.url', `http://localhost:${port}`);

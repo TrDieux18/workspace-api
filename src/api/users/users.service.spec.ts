@@ -61,7 +61,7 @@ describe('UsersService', () => {
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.aoa_to_sheet([
       ['Họ và tên', 'Email', 'Vai trò'],
-      ['Nguyen Van A', 'nva@fpt.edu.vn', 'GV'],
+      ['Nguyen Van A', 'nva@ptit.edu.vn', 'GV'],
       ['Missing Email', '', 'GV'],
     ]);
     XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');

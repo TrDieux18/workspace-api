@@ -229,7 +229,7 @@ export class ActivityExtrasService {
     try {
       const res = await fetch(parsed.toString(), {
         method: 'GET',
-        headers: { 'User-Agent': 'CRM-LinkPreview/1.0' },
+        headers: { 'User-Agent': 'PTIT-LinkPreview/1.0' },
         signal: AbortSignal.timeout(3000),
       });
       const contentType = res.headers.get('content-type') || '';
