@@ -1,8 +1,19 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
-import { ActivityStatus, NotificationPreferenceType } from '@prisma/client';
+import {
+  ActivityStatus,
+  NotificationPreferenceType,
+  StageGroupStatus,
+} from '@prisma/client';
 import { PrismaService } from '@/prisma/prisma.service';
 import { NotificationsService } from '@/api/notifications/notifications.service';
+
+export interface OverdueCheckResult {
+  checkedCount: number;
+  markedOverdueCount: number;
+  movedStageCount: number;
+  notifiedCount: number;
+  emailSentCount: number;
+}
 
 @Injectable()
 export class OverdueCronService {
@@ -13,18 +24,11 @@ export class OverdueCronService {
     private readonly notificationsService: NotificationsService,
   ) {}
 
-  @Cron(CronExpression.EVERY_HOUR)
-  async handleDeadlineSweep() {
-    const result = await this.checkUpcomingAndOverdueTasks();
-    if (result.markedOverdueCount > 0 || result.notifiedCount > 0) {
-      this.logger.log(
-        `Deadline sweep: checked=${result.checkedCount}, overdue=${result.markedOverdueCount}, notified=${result.notifiedCount}, emails=${result.emailSentCount}`,
-      );
-    }
-  }
-
-  /** Marks overdue tasks, deduplicates 24h reminders, and notifies assignees via DB + Resend email. */
-  async checkUpcomingAndOverdueTasks(now = new Date()) {
+  /** Marks overdue tasks, moves them to OVERDUE stage, logs changes, and notifies assignees via DB + Resend email. */
+  async checkUpcomingAndOverdueTasks(
+    now = new Date(),
+    options?: { force?: boolean },
+  ): Promise<OverdueCheckResult> {
     const horizon = new Date(now.getTime() + 24 * 60 * 60 * 1000);
     const since24h = new Date(now.getTime() - 24 * 60 * 60 * 1000);
 
@@ -32,8 +36,20 @@ export class OverdueCronService {
       where: {
         endTime: { not: null, lte: horizon },
         status: { not: ActivityStatus.completed },
+        OR: [
+          { stageId: null },
+          {
+            stage: {
+              isCompleted: false,
+              stageGroup: {
+                notIn: [StageGroupStatus.done, StageGroupStatus.closed],
+              },
+            },
+          },
+        ],
       },
       include: {
+        stage: { select: { id: true, title: true } },
         assignees: { select: { userId: true } },
         workspace: { select: { name: true } },
       },
@@ -43,29 +59,53 @@ export class OverdueCronService {
       return {
         checkedCount: 0,
         markedOverdueCount: 0,
+        movedStageCount: 0,
         notifiedCount: 0,
         emailSentCount: 0,
       };
     }
 
-    const recentNotifs = await this.prisma.notification.findMany({
+    const workspaceIds = Array.from(new Set(tasks.map((t) => t.workspaceId)));
+    const overdueStages = await this.prisma.stage.findMany({
       where: {
-        type: { in: ['task_overdue', 'task_due_soon'] },
-        deletedAt: null,
-        createdAt: { gte: since24h },
+        workspaceId: { in: workspaceIds },
+        OR: [{ isOverdue: true }, { title: 'OVERDUE' }],
       },
-      select: { userId: true, type: true, data: true },
+      orderBy: { isOverdue: 'desc' },
+      select: { id: true, workspaceId: true, title: true },
     });
 
+    const overdueStageByWorkspace = new Map<
+      string,
+      { id: string; workspaceId: string; title: string }
+    >();
+    for (const stage of overdueStages) {
+      if (!overdueStageByWorkspace.has(stage.workspaceId)) {
+        overdueStageByWorkspace.set(stage.workspaceId, stage);
+      }
+    }
+
     const sentKeys = new Set<string>();
-    for (const item of recentNotifs) {
-      const payload = item.data as { activityId?: string } | null;
-      if (payload?.activityId) {
-        sentKeys.add(`${item.userId}:${item.type}:${payload.activityId}`);
+    if (!options?.force) {
+      const recentNotifs = await this.prisma.notification.findMany({
+        where: {
+          type: { in: ['task_overdue', 'task_due_soon'] },
+          deletedAt: null,
+          createdAt: { gte: since24h },
+        },
+        select: { userId: true, type: true, data: true },
+      });
+
+      for (const item of recentNotifs) {
+        const payload = item.data as { activityId?: string } | null;
+        if (payload?.activityId) {
+          sentKeys.add(`${item.userId}:${item.type}:${payload.activityId}`);
+        }
       }
     }
 
     let markedOverdueCount = 0;
+    let movedStageCount = 0;
     let notifiedCount = 0;
     let emailSentCount = 0;
 
@@ -73,12 +113,59 @@ export class OverdueCronService {
       if (!task.endTime) continue;
       const isOverdue = task.endTime.getTime() < now.getTime();
 
-      if (isOverdue && task.status !== ActivityStatus.overdue) {
-        await this.prisma.activity.update({
-          where: { id: task.id },
-          data: { status: ActivityStatus.overdue },
-        });
-        markedOverdueCount += 1;
+      if (isOverdue) {
+        const overdueStage = overdueStageByWorkspace.get(task.workspaceId);
+        const shouldUpdateStatus = task.status !== ActivityStatus.overdue;
+        const shouldMoveStage = Boolean(
+          overdueStage && task.stageId !== overdueStage.id,
+        );
+
+        if (shouldUpdateStatus || shouldMoveStage) {
+          await this.prisma.activity.update({
+            where: { id: task.id },
+            data: {
+              status: ActivityStatus.overdue,
+              ...(shouldMoveStage && overdueStage
+                ? { stageId: overdueStage.id }
+                : {}),
+            },
+          });
+          markedOverdueCount += 1;
+
+          if (shouldMoveStage && overdueStage) {
+            movedStageCount += 1;
+            try {
+              await this.prisma.activityLog.create({
+                data: {
+                  activityId: task.id,
+                  userId: null,
+                  action: 'UPDATED',
+                  message: `Tự động chuyển sang "${overdueStage.title}" do quá hạn lúc ${now.toLocaleString('vi-VN')}`,
+                  oldValue: {
+                    stageId: task.stageId,
+                    stageTitle: task.stage?.title ?? null,
+                    status: task.status,
+                  },
+                  newValue: {
+                    stageId: overdueStage.id,
+                    stageTitle: overdueStage.title,
+                    status: ActivityStatus.overdue,
+                  },
+                  metadata: {
+                    type: 'AUTO_OVERDUE',
+                    automated: true,
+                  },
+                },
+              });
+            } catch (logError) {
+              this.logger.warn(
+                `Could not create AUTO_OVERDUE log for activity ${task.id}: ${
+                  logError instanceof Error ? logError.message : 'Unknown error'
+                }`,
+              );
+            }
+          }
+        }
       }
 
       const type = isOverdue ? 'task_overdue' : 'task_due_soon';
@@ -116,6 +203,7 @@ export class OverdueCronService {
     return {
       checkedCount: tasks.length,
       markedOverdueCount,
+      movedStageCount,
       notifiedCount,
       emailSentCount,
     };
