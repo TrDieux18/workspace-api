@@ -7,6 +7,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { PrismaService } from '@/prisma/prisma.service';
+import { CacheService } from '@/cache/cache.service';
 import { WorkspaceAccessService } from '@/common/workspace-access.service';
 import { NotificationsService } from '@/api/notifications/notifications.service';
 import { RealtimeEventsService } from '@/api/notifications/realtime-events.service';
@@ -53,6 +54,7 @@ export class ActivitiesService {
     private readonly workspaceAccess: WorkspaceAccessService,
     @Optional() private readonly notificationsService?: NotificationsService,
     @Optional() private readonly realtimeEvents?: RealtimeEventsService,
+    @Optional() private readonly cacheService?: CacheService,
   ) {}
 
   private async getAccessibleWorkspaceIds(userId: string): Promise<string[]> {
@@ -554,9 +556,20 @@ export class ActivitiesService {
   // --- Categories ---
 
   async getCategories() {
-    return this.prisma.activityCategory.findMany({
-      orderBy: { name: 'asc' },
-    });
+    const fetchCategories = () =>
+      this.prisma.activityCategory.findMany({
+        orderBy: { name: 'asc' },
+      });
+
+    if (!this.cacheService) {
+      return fetchCategories();
+    }
+
+    return this.cacheService.wrap(
+      'activities:categories',
+      300,
+      fetchCategories,
+    );
   }
 
   async createCategory(dto: CreateCategoryDto) {
@@ -567,12 +580,14 @@ export class ActivitiesService {
       throw new ConflictException('Danh mục này đã tồn tại');
     }
 
-    return this.prisma.activityCategory.create({
+    const created = await this.prisma.activityCategory.create({
       data: {
         name: dto.name.trim(),
         description: dto.description?.trim(),
       },
     });
+    await this.cacheService?.del('activities:categories');
+    return created;
   }
 
   // --- Sub-activities & Progress ---

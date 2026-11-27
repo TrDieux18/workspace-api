@@ -108,4 +108,34 @@ describe('AuthService password reset flow', () => {
       service.resetPassword({ token, newPassword: 'AnotherPassword2' }),
     ).rejects.toThrow(BadRequestException);
   });
+
+  it('blacklists active JWT token in CacheService on logout', async () => {
+    const { configService, jwtService, mailService, notificationsService } =
+      createDeps();
+    const cacheService = {
+      set: vi.fn().mockResolvedValue(undefined),
+    };
+
+    const service = new AuthService(
+      {} as never,
+      jwtService,
+      configService,
+      mailService as never,
+      notificationsService as never,
+      cacheService as never,
+    );
+
+    const token = jwtService.sign(
+      { sub: 'u-1', email: 'gv@ptit.edu.vn', role: 'GV' },
+      { secret: 'jwt_test_secret', expiresIn: '1h' },
+    );
+
+    const res = await service.logout(token);
+    expect(res.success).toBe(true);
+    expect(cacheService.set).toHaveBeenCalledWith(
+      expect.stringMatching(/^auth:blacklist:[a-f0-9]{64}$/),
+      '1',
+      expect.any(Number),
+    );
+  });
 });

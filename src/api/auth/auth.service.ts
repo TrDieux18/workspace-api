@@ -11,6 +11,7 @@ import { JwtService } from '@nestjs/jwt';
 import { NotificationPreferenceType } from '@prisma/client';
 import * as argon2 from 'argon2';
 import { NotificationsService } from '@/api/notifications/notifications.service';
+import { CacheService } from '@/cache/cache.service';
 import { MailService } from '@/mail/mail.service';
 import { PrismaService } from '@/prisma/prisma.service';
 import { LoginDto } from './dto/login.dto';
@@ -27,7 +28,23 @@ export class AuthService {
     private readonly configService: ConfigService,
     @Optional() private readonly mailService?: MailService,
     @Optional() private readonly notificationsService?: NotificationsService,
+    @Optional() private readonly cacheService?: CacheService,
   ) {}
+
+  async logout(rawToken?: string) {
+    if (rawToken && this.cacheService) {
+      const decoded = this.jwtService.decode<{ exp?: number }>(rawToken);
+      const ttlSeconds = decoded?.exp
+        ? Math.max(1, decoded.exp - Math.floor(Date.now() / 1000))
+        : 86400;
+      const tokenHash = createHash('sha256').update(rawToken).digest('hex');
+      await this.cacheService.set(`auth:blacklist:${tokenHash}`, '1', ttlSeconds);
+    }
+    return {
+      success: true,
+      message: 'Đăng xuất thành công',
+    };
+  }
 
   async register(dto: RegisterDto) {
     const existingUser = await this.prisma.user.findUnique({

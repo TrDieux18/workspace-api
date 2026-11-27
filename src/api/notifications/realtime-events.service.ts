@@ -1,5 +1,14 @@
-import { Injectable, type MessageEvent } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import {
+  Injectable,
+  type MessageEvent,
+  type OnModuleInit,
+  Optional,
+} from '@nestjs/common';
 import { Observable, Subject, filter, interval, map, merge } from 'rxjs';
+import { CacheService } from '@/cache/cache.service';
+
+const REALTIME_CHANNEL = 'ptit:realtime:events';
 
 export interface WorkspaceActivityEvent {
   action: 'created' | 'updated' | 'moved' | 'deleted' | 'commented';
@@ -16,20 +25,59 @@ type InternalRealtimeEvent =
       payload: WorkspaceActivityEvent;
     };
 
-/** In-memory SSE event bus for user notifications and workspace activity updates. */
+interface PubSubEnvelope {
+  origin: string;
+  event: InternalRealtimeEvent;
+}
+
+/** In-memory SSE event bus with Valkey/Redis Pub/Sub sync across instances. */
 @Injectable()
-export class RealtimeEventsService {
+export class RealtimeEventsService implements OnModuleInit {
   private readonly stream$ = new Subject<InternalRealtimeEvent>();
+  private readonly instanceId = randomUUID();
+
+  constructor(@Optional() private readonly cacheService?: CacheService) {}
+
+  async onModuleInit() {
+    await this.cacheService?.subscribe(REALTIME_CHANNEL, (raw) => {
+      try {
+        const parsed = JSON.parse(raw) as PubSubEnvelope;
+        if (parsed?.origin && parsed.origin !== this.instanceId && parsed.event) {
+          this.stream$.next(parsed.event);
+        }
+      } catch {
+        // Ignore malformed Pub/Sub payloads
+      }
+    });
+  }
 
   emitNotification(userId: string, payload: unknown): void {
-    this.stream$.next({ kind: 'notification', userId, payload });
+    const event: InternalRealtimeEvent = {
+      kind: 'notification',
+      userId,
+      payload,
+    };
+    this.stream$.next(event);
+    void this.cacheService?.publish(
+      REALTIME_CHANNEL,
+      JSON.stringify({ origin: this.instanceId, event }),
+    );
   }
 
   emitWorkspaceActivity(
     workspaceId: string,
     payload: WorkspaceActivityEvent,
   ): void {
-    this.stream$.next({ kind: 'activity', workspaceId, payload });
+    const event: InternalRealtimeEvent = {
+      kind: 'activity',
+      workspaceId,
+      payload,
+    };
+    this.stream$.next(event);
+    void this.cacheService?.publish(
+      REALTIME_CHANNEL,
+      JSON.stringify({ origin: this.instanceId, event }),
+    );
   }
 
   subscribeUser(

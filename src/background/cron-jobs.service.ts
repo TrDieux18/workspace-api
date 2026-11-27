@@ -1,10 +1,4 @@
-import {
-  ConflictException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  OnModuleInit,
-} from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, OnModuleInit, Optional, ConflictException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression, SchedulerRegistry } from '@nestjs/schedule';
 import {
@@ -12,6 +6,7 @@ import {
   NotificationPreferenceType,
   SemesterStatus,
 } from '@prisma/client';
+import { CacheService } from '@/cache/cache.service';
 import { PrismaService } from '@/prisma/prisma.service';
 import { NotificationsService } from '@/api/notifications/notifications.service';
 import { OverdueCronService } from './overdue-cron.service';
@@ -114,6 +109,7 @@ export class CronJobsService implements OnModuleInit {
     private readonly overdueCronService: OverdueCronService,
     private readonly schedulerRegistry: SchedulerRegistry,
     private readonly configService?: ConfigService,
+    @Optional() private readonly cacheService?: CacheService,
   ) {
     const enabledRaw =
       this.configService?.get<string>('CRON_ENABLED') ??
@@ -320,6 +316,10 @@ export class CronJobsService implements OnModuleInit {
           to: nextStatus,
         });
       }
+    }
+
+    if (transitions.length > 0) {
+      await this.cacheService?.delByPrefix('semesters:');
     }
 
     return {

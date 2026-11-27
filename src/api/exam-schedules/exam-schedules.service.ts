@@ -2,8 +2,10 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import * as XLSX from 'xlsx';
+import { CacheService } from '@/cache/cache.service';
 import { PrismaService } from '@/prisma/prisma.service';
 import { UploadedBinaryFile } from '@/cloudinary/cloudinary.service';
 import {
@@ -46,7 +48,10 @@ const TEMPLATE_HEADERS = [
 
 @Injectable()
 export class ExamSchedulesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly cacheService?: CacheService,
+  ) {}
 
   async findAll(query: QueryExamScheduleDto) {
     const page = query.page || 1;
@@ -82,21 +87,37 @@ export class ExamSchedulesService {
       ];
     }
 
-    const [items, total] = await Promise.all([
-      this.prisma.examSchedule.findMany({
-        where,
-        orderBy: [{ examDate: 'asc' }, { examSession: 'asc' }],
-        skip,
-        take: limit,
-      }),
-      this.prisma.examSchedule.count({ where }),
-    ]);
+    const runQuery = async () => {
+      const [items, total] = await Promise.all([
+        this.prisma.examSchedule.findMany({
+          where,
+          orderBy: [{ examDate: 'asc' }, { examSession: 'asc' }],
+          skip,
+          take: limit,
+        }),
+        this.prisma.examSchedule.count({ where }),
+      ]);
 
-    return { items, total, page, limit };
+      return { items, total, page, limit };
+    };
+
+    if (!this.cacheService) {
+      return runQuery();
+    }
+
+    const cacheKey = `exam-schedules:list:${JSON.stringify({
+      page,
+      limit,
+      subjectCode: query.subjectCode?.trim() || null,
+      fromDate: query.fromDate || null,
+      toDate: query.toDate || null,
+      search: query.search?.trim() || null,
+    })}`;
+    return this.cacheService.wrap(cacheKey, 60, runQuery);
   }
 
   async create(dto: CreateExamScheduleDto) {
-    return this.prisma.examSchedule.create({
+    const created = await this.prisma.examSchedule.create({
       data: {
         examDate: new Date(dto.examDate),
         examSession: dto.examSession,
@@ -113,6 +134,8 @@ export class ExamSchedulesService {
         examiner2: dto.examiner2?.trim() || null,
       },
     });
+    await this.cacheService?.delByPrefix('exam-schedules:');
+    return created;
   }
 
   async remove(id: string) {
@@ -120,7 +143,9 @@ export class ExamSchedulesService {
     if (!existing) {
       throw new NotFoundException('Không tìm thấy lịch thi');
     }
-    return this.prisma.examSchedule.delete({ where: { id } });
+    const deleted = await this.prisma.examSchedule.delete({ where: { id } });
+    await this.cacheService?.delByPrefix('exam-schedules:');
+    return deleted;
   }
 
   getTemplateBuffer(): Buffer {
@@ -345,6 +370,10 @@ export class ExamSchedulesService {
       const chunk = validSchedules.slice(i, i + CHUNK_SIZE);
       const inserted = await this.prisma.examSchedule.createMany({ data: chunk });
       successCount += inserted.count;
+    }
+
+    if (successCount > 0) {
+      await this.cacheService?.delByPrefix('exam-schedules:');
     }
 
     return {

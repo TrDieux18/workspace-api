@@ -5,6 +5,7 @@ import {
   HttpCode,
   Patch,
   Post,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -63,11 +64,12 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('bearer')
   @ApiOperation({ summary: 'api/v1/auth/logout' })
-  async logout() {
-    return {
-      success: true,
-      message: 'Đăng xuất thành công',
-    };
+  async logout(@Req() req: { headers?: { authorization?: string } }) {
+    const authHeader = req?.headers?.authorization;
+    const rawToken = authHeader?.startsWith('Bearer ')
+      ? authHeader.slice(7).trim()
+      : undefined;
+    return this.authService.logout(rawToken);
   }
 
   @Get('me')

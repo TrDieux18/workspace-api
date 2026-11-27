@@ -2,8 +2,10 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '@/prisma/prisma.service';
+import { CacheService } from '@/cache/cache.service';
 import { Prisma, SemesterStatus } from '@prisma/client';
 import {
   CreateSemesterBlockDto,
@@ -25,7 +27,10 @@ function inferStatus(start: Date, end: Date, now = new Date()): SemesterStatus {
 
 @Injectable()
 export class SemestersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly cacheService?: CacheService,
+  ) {}
 
   async findAll(query: QuerySemesterDto) {
     const page = query.page ?? 1;
@@ -40,29 +45,51 @@ export class SemestersService {
       }),
     };
 
-    const [items, total] = await Promise.all([
-      this.prisma.semester.findMany({
-        where,
-        include: SEMESTER_INCLUDE,
-        orderBy: { startDate: 'desc' },
-        skip,
-        take: limit,
-      }),
-      this.prisma.semester.count({ where }),
-    ]);
+    const runQuery = async () => {
+      const [items, total] = await Promise.all([
+        this.prisma.semester.findMany({
+          where,
+          include: SEMESTER_INCLUDE,
+          orderBy: { startDate: 'desc' },
+          skip,
+          take: limit,
+        }),
+        this.prisma.semester.count({ where }),
+      ]);
 
-    return {
-      items,
-      meta: {
-        total,
-        page,
-        limit,
-        totalPages: Math.max(1, Math.ceil(total / limit)),
-      },
+      return {
+        items,
+        meta: {
+          total,
+          page,
+          limit,
+          totalPages: Math.max(1, Math.ceil(total / limit)),
+        },
+      };
     };
+
+    if (!this.cacheService) {
+      return runQuery();
+    }
+
+    const cacheKey = `semesters:list:${JSON.stringify({
+      page,
+      limit,
+      status: query.status ?? null,
+      year: query.year ?? null,
+      q: query.q?.trim() ?? null,
+    })}`;
+    return this.cacheService.wrap(cacheKey, 60, runQuery);
   }
 
   async findActive() {
+    const cached = await this.cacheService?.get<Record<string, unknown>>(
+      'semesters:active',
+    );
+    if (cached) {
+      return cached;
+    }
+
     const semester = await this.prisma.semester.findFirst({
       where: { status: SemesterStatus.Ongoing },
       orderBy: { startDate: 'desc' },
@@ -73,6 +100,7 @@ export class SemestersService {
       throw new NotFoundException('Không tìm thấy học kỳ đang diễn ra');
     }
 
+    await this.cacheService?.set('semesters:active', semester, 120);
     return semester;
   }
 
@@ -101,7 +129,7 @@ export class SemestersService {
 
     await this.assertNoOverlapAndSingleOngoing(start, end, status);
 
-    return this.prisma.semester.create({
+    const created = await this.prisma.semester.create({
       data: {
         name: dto.name.trim(),
         startDate: start,
@@ -118,6 +146,8 @@ export class SemestersService {
       },
       include: SEMESTER_INCLUDE,
     });
+    await this.cacheService?.delByPrefix('semesters:');
+    return created;
   }
 
   async update(id: string, dto: UpdateSemesterDto) {
@@ -135,7 +165,7 @@ export class SemestersService {
     const status = dto.status ?? existing.status;
     await this.assertNoOverlapAndSingleOngoing(start, end, status, id);
 
-    return this.prisma.$transaction(async (tx) => {
+    const updated = await this.prisma.$transaction(async (tx) => {
       await tx.semester.update({
         where: { id },
         data: {
@@ -167,6 +197,8 @@ export class SemestersService {
         include: SEMESTER_INCLUDE,
       });
     });
+    await this.cacheService?.delByPrefix('semesters:');
+    return updated;
   }
 
   async remove(id: string) {
@@ -176,6 +208,7 @@ export class SemestersService {
     }
 
     await this.prisma.semester.delete({ where: { id } });
+    await this.cacheService?.delByPrefix('semesters:');
     return {
       success: true,
       message: 'Xóa học kỳ thành công',
@@ -200,12 +233,14 @@ export class SemestersService {
       throw new BadRequestException('Block với tên này đã tồn tại');
     }
 
-    return this.prisma.semesterBlock.create({
+    const block = await this.prisma.semesterBlock.create({
       data: {
         semesterId,
         name: normalized,
       },
     });
+    await this.cacheService?.delByPrefix('semesters:');
+    return block;
   }
 
   async removeBlock(semesterId: string, blockId: string) {
@@ -217,6 +252,7 @@ export class SemestersService {
     }
 
     await this.prisma.semesterBlock.delete({ where: { id: blockId } });
+    await this.cacheService?.delByPrefix('semesters:');
     return {
       success: true,
       message: 'Xóa block thành công',

@@ -7,7 +7,7 @@ Backend API thế hệ mới cho hệ thống quản lý công việc, hoạt đ
 - **Framework**: NestJS 12 (`@nestjs/platform-express`, TypeScript)
 - **ORM & Database**: Prisma 6 + PostgreSQL (23 domain models tại `prisma/schema.prisma`)
 - **Xác thực & Phân quyền**: Passport JWT (`JwtAuthGuard`), Argon2 (`argon2`), RBAC (`RolesGuard` + `@Roles()`), `WorkspaceAccessService`
-- **Lưu trữ & Email**: Cloudinary (`CloudinaryModule`), Resend HTTP API (`MailModule`), `@nestjs/schedule` (`BackgroundModule`)
+- **Lưu trữ, Cache & Email**: Cloudinary (`CloudinaryModule`), Valkey/Redis (`CacheModule` với `ioredis` cho cache đọc, thu hồi JWT logout và đồng bộ SSE Pub/Sub), Resend HTTP API (`MailModule`), `@nestjs/schedule` (`BackgroundModule`)
 - **Tài liệu API**: Swagger / Scalar OpenAPI (`/api-docs`, spec JSON tại `/api-docs-json`)
 - **Xử lý dữ liệu & Bảo mật**: `class-validator`, `class-transformer`, `helmet`, `compression`, `express-rate-limit`, `xlsx`
 - **Kiểm thử & Lint**: Vitest (unit + E2E), Supertest, Oxlint (`oxlint --type-aware`), Prettier
@@ -61,6 +61,7 @@ Tiền tố API mặc định: `/api/v1` (riêng `/api/health` là version-neutr
    - `DATABASE_URL`
    - `AUTH_JWT_SECRET`, `AUTH_JWT_TOKEN_EXPIRES_IN`, `AUTH_REFRESH_SECRET`, `AUTH_REFRESH_TOKEN_EXPIRES_IN`
    - `CLOUDINARY_URL`, `RESEND_API_KEY`, `RESEND_FROM`, `FRONTEND_URL`
+   - `REDIS_URL`, `CACHE_DEFAULT_TTL_SECONDS` (Valkey / Redis cache, JWT logout blacklist & SSE Pub/Sub)
    - `CRON_ENABLED=true`, `CRON_TIMEZONE=Asia/Ho_Chi_Minh`
 
 3. **Sinh Prisma Client**:

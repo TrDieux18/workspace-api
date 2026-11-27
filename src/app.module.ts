@@ -4,6 +4,7 @@ import { AppService } from './app.service';
 import { ConfigModule } from '@nestjs/config';
 import appConfig from './config/app.config';
 import { PrismaModule } from './prisma/prisma.module';
+import { CacheModule } from './cache/cache.module';
 import { CommonModule } from './common/common.module';
 import { MailModule } from './mail/mail.module';
 import { HealthModule } from './api/health/health.module';
@@ -30,6 +31,7 @@ import { TenantsModule } from './api/tenants/tenants.module';
       envFilePath: '.env',
     }),
     PrismaModule,
+    CacheModule,
     CommonModule,
     MailModule,
     CloudinaryModule,
