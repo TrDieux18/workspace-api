@@ -4,6 +4,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { UserRole } from '@prisma/client';
 import { PrismaService } from '@/prisma/prisma.service';
 import { WorkspaceAccessService } from '@/common/workspace-access.service';
 import {
@@ -70,27 +71,38 @@ export class FilesService {
     });
   }
 
-  async findByUser(userId: string) {
+  async findByUser(targetUserId: string, actorId: string, actorRole: UserRole) {
+    const isAdmin =
+      actorRole === UserRole.SUPERADMIN || actorRole === UserRole.CNBM;
+    if (targetUserId !== actorId && !isAdmin) {
+      throw new ForbiddenException('Bạn không có quyền xem danh sách file của người dùng này');
+    }
+
     return this.prisma.file.findMany({
-      where: { uploadedBy: userId, deletedAt: null },
+      where: { uploadedBy: targetUserId, deletedAt: null },
       orderBy: { createdAt: 'desc' },
     });
   }
 
-  async findOne(id: string) {
-    const file = await this.prisma.file.findFirst({
-      where: { id, deletedAt: null },
-    });
+  async findOne(id: string, actorId: string, actorRole: UserRole) {
+    const file = await this.findOneOrThrow(id);
+    const isAdmin =
+      actorRole === UserRole.SUPERADMIN || actorRole === UserRole.CNBM;
 
-    if (!file) {
-      throw new NotFoundException('Không tìm thấy file');
+    if (file.uploadedBy === actorId || isAdmin) {
+      return file;
     }
 
-    return file;
+    if (file.workspaceId) {
+      await this.workspaceAccess.verifyAccess(file.workspaceId, actorId);
+      return file;
+    }
+
+    throw new ForbiddenException('Bạn không có quyền truy cập file này');
   }
 
   async remove(id: string, userId: string) {
-    const file = await this.findOne(id);
+    const file = await this.findOneOrThrow(id);
 
     if (file.workspaceId) {
       if (file.uploadedBy !== userId) {
@@ -126,5 +138,17 @@ export class FilesService {
       success: true,
       message: 'Xóa file thành công',
     };
+  }
+
+  private async findOneOrThrow(id: string) {
+    const file = await this.prisma.file.findFirst({
+      where: { id, deletedAt: null },
+    });
+
+    if (!file) {
+      throw new NotFoundException('Không tìm thấy file');
+    }
+
+    return file;
   }
 }

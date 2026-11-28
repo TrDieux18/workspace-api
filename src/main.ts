@@ -41,6 +41,28 @@ async function bootstrap() {
 
   const configService = app.get(ConfigService);
   const corsOrigin = configService.get<string>('app.corsOrigin', '*');
+  const apiPrefix = configService.get<string>('app.apiPrefix', 'api');
+
+  // Stricter rate limit for unauthenticated auth entrypoints.
+  app.use(
+    [
+      `/${apiPrefix}/v1/auth/login`,
+      `/${apiPrefix}/v1/auth/register`,
+      `/${apiPrefix}/v1/auth/google`,
+      `/${apiPrefix}/v1/auth/forgot-password`,
+      `/${apiPrefix}/v1/auth/reset-password`,
+    ],
+    rateLimit({
+      windowMs: 15 * 60 * 1000,
+      max: 30,
+      standardHeaders: true,
+      legacyHeaders: false,
+      message: {
+        statusCode: 429,
+        message: 'Quá nhiều yêu cầu xác thực, vui lòng thử lại sau 15 phút',
+      },
+    }),
+  );
 
   // 6. Cho phép CORS
   app.enableCors({
@@ -50,7 +72,6 @@ async function bootstrap() {
   });
 
   // 7. Global API Prefix (mặc định: /api)
-  const apiPrefix = configService.get<string>('app.apiPrefix', 'api');
   app.setGlobalPrefix(apiPrefix);
 
   // 8. API Versioning (định dạng URL: /api/v1/...)

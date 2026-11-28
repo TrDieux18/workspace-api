@@ -38,12 +38,14 @@ export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
   @Get()
+  @Roles(UserRole.SUPERADMIN, UserRole.CNBM)
   @ApiOperation({ summary: 'Danh sách người dùng (phân trang & lọc)' })
   findAll(@Query() query: QueryUserDto) {
     return this.usersService.findAll(query);
   }
 
   @Get('all')
+  @Roles(UserRole.SUPERADMIN, UserRole.CNBM)
   @ApiOperation({ summary: 'Alias danh sách người dùng' })
   findAllAlias(@Query() query: QueryUserDto) {
     return this.usersService.findAll(query);
@@ -103,8 +105,12 @@ export class UsersController {
 
   @Get(':id')
   @ApiOperation({ summary: 'Chi tiết người dùng' })
-  findOne(@Param('id', ParseUUIDPipe) id: string) {
-    return this.usersService.findOne(id);
+  findOne(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser('id') actorId: string,
+    @CurrentUser('role') actorRole: UserRole,
+  ) {
+    return this.usersService.findOne(id, actorId, actorRole);
   }
 
   @Patch(':id')

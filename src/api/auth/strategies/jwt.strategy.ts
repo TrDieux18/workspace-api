@@ -10,6 +10,8 @@ export interface JwtPayload {
   sub: string;
   email: string;
   role: string;
+  type?: 'access' | 'refresh';
+  iat?: number;
 }
 
 @Injectable()
@@ -34,18 +36,33 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     req: { headers?: { authorization?: string } },
     payload: JwtPayload,
   ) {
+    if (payload.type === 'refresh') {
+      throw new UnauthorizedException('Token không hợp lệ cho truy cập API');
+    }
+
     const authHeader = req?.headers?.authorization;
     const rawToken = authHeader?.startsWith('Bearer ')
       ? authHeader.slice(7).trim()
       : undefined;
 
-    if (rawToken && this.cacheService) {
-      const tokenHash = createHash('sha256').update(rawToken).digest('hex');
-      const revoked = await this.cacheService.get<string>(
-        `auth:blacklist:${tokenHash}`,
+    if (this.cacheService) {
+      if (rawToken) {
+        const tokenHash = createHash('sha256').update(rawToken).digest('hex');
+        const revoked = await this.cacheService.get<string>(
+          `auth:blacklist:${tokenHash}`,
+        );
+        if (revoked) {
+          throw new UnauthorizedException('Phiên đăng nhập đã đăng xuất');
+        }
+      }
+
+      const revokedBefore = await this.cacheService.get<string>(
+        `auth:revoked-before:${payload.sub}`,
       );
-      if (revoked) {
-        throw new UnauthorizedException('Phiên đăng nhập đã đăng xuất');
+      if (revokedBefore && payload.iat && payload.iat < Number(revokedBefore)) {
+        throw new UnauthorizedException(
+          'Phiên đăng nhập đã hết hiệu lực, vui lòng đăng nhập lại',
+        );
       }
     }
 

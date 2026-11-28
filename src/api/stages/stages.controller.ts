@@ -27,14 +27,17 @@ export class StagesController {
   @Get()
   @ApiOperation({ summary: 'Lấy danh sách các stage (cột quy trình) theo workspaceId' })
   @ApiQuery({ name: 'workspaceId', required: true, description: 'ID của workspace' })
-  findAll(@Query('workspaceId') workspaceId: string) {
-    return this.stagesService.findAll(workspaceId);
+  findAll(
+    @Query('workspaceId') workspaceId: string,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.stagesService.findAll(workspaceId, userId);
   }
 
   @Get(':id')
   @ApiOperation({ summary: 'Lấy chi tiết một stage theo ID' })
-  findOne(@Param('id') id: string) {
-    return this.stagesService.findOne(id);
+  findOne(@Param('id') id: string, @CurrentUser('id') userId: string) {
+    return this.stagesService.findOne(id, userId);
   }
 
   @Post()

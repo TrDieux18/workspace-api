@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -17,10 +18,12 @@ export class StagesService {
     private readonly workspaceAccess: WorkspaceAccessService,
   ) {}
 
-  async findAll(workspaceId: string) {
+  async findAll(workspaceId: string, userId: string) {
     if (!workspaceId) {
       throw new BadRequestException('workspaceId là bắt buộc');
     }
+
+    await this.workspaceAccess.verifyAccess(workspaceId, userId);
 
     return this.prisma.stage.findMany({
       where: { workspaceId },
@@ -33,7 +36,7 @@ export class StagesService {
     });
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, userId?: string) {
     const stage = await this.prisma.stage.findUnique({
       where: { id },
       include: {
@@ -47,11 +50,15 @@ export class StagesService {
       throw new NotFoundException('Không tìm thấy stage');
     }
 
+    if (userId) {
+      await this.workspaceAccess.verifyAccess(stage.workspaceId, userId);
+    }
+
     return stage;
   }
 
   async create(dto: CreateStageDto, userId: string) {
-    await this.workspaceAccess.verifyAccess(dto.workspaceId, userId);
+    await this.workspaceAccess.verifyAdmin(dto.workspaceId, userId);
 
     let position = dto.position;
     if (position === undefined) {
@@ -76,7 +83,7 @@ export class StagesService {
 
   async update(id: string, dto: UpdateStageDto, userId: string) {
     const stage = await this.findOne(id);
-    await this.workspaceAccess.verifyAccess(stage.workspaceId, userId);
+    await this.workspaceAccess.verifyAdmin(stage.workspaceId, userId);
 
     return this.prisma.stage.update({
       where: { id },
@@ -86,7 +93,7 @@ export class StagesService {
 
   async remove(id: string, userId: string) {
     const stage = await this.findOne(id);
-    await this.workspaceAccess.verifyAccess(stage.workspaceId, userId);
+    await this.workspaceAccess.verifyAdmin(stage.workspaceId, userId);
 
     // Kiểm tra số lượng stage còn lại
     const totalStages = await this.prisma.stage.count({
@@ -119,7 +126,22 @@ export class StagesService {
   }
 
   async reorder(dto: ReorderStagesDto, userId: string) {
-    await this.workspaceAccess.verifyAccess(dto.workspaceId, userId);
+    await this.workspaceAccess.verifyAdmin(dto.workspaceId, userId);
+
+    const uniqueStageIds = Array.from(new Set(dto.stages.map((s) => s.id)));
+    if (uniqueStageIds.length > 0) {
+      const ownedCount = await this.prisma.stage.count({
+        where: {
+          id: { in: uniqueStageIds },
+          workspaceId: dto.workspaceId,
+        },
+      });
+      if (ownedCount !== uniqueStageIds.length) {
+        throw new ForbiddenException(
+          'Không thể sắp xếp stage không thuộc workspace này',
+        );
+      }
+    }
 
     return this.prisma.$transaction(
       dto.stages.map((item) =>

@@ -12,10 +12,13 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { UserRole } from '@prisma/client';
 import type { Observable } from 'rxjs';
 import { WorkspaceAccessService } from '@/common/workspace-access.service';
 import { CurrentUser } from '@/decorators/current-user.decorator';
+import { Roles } from '@/decorators/roles.decorator';
 import { JwtAuthGuard } from '@/guards/jwt-auth.guard';
+import { RolesGuard } from '@/guards/roles.guard';
 import {
   CreateReminderDto,
   UpdateNotificationPreferencesDto,
@@ -92,6 +95,8 @@ export class NotificationsController {
   }
 
   @Post('reminder')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.SUPERADMIN, UserRole.CNBM, UserRole.TM)
   @ApiOperation({ summary: 'Gửi nhắc nhở tới thành viên kèm thông báo Email' })
   sendReminder(
     @Body() dto: CreateReminderDto,

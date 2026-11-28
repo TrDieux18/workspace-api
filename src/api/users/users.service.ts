@@ -137,7 +137,16 @@ export class UsersService {
     };
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, actorId?: string, actorRole?: UserRole) {
+    if (
+      actorId !== undefined &&
+      actorId !== id &&
+      actorRole !== UserRole.SUPERADMIN &&
+      actorRole !== UserRole.CNBM
+    ) {
+      throw new ForbiddenException('Bạn không có quyền xem thông tin người dùng này');
+    }
+
     const user = await this.prisma.user.findUnique({
       where: { id },
       select: USER_SAFE_SELECT,
@@ -158,15 +167,16 @@ export class UsersService {
       );
     }
 
+    const normalizedEmail = dto.email.trim().toLowerCase();
     const existingEmail = await this.prisma.user.findUnique({
-      where: { email: dto.email },
+      where: { email: normalizedEmail },
       select: { id: true },
     });
     if (existingEmail) {
       throw new ConflictException('Email đã tồn tại trong hệ thống');
     }
 
-    const baseUsername = (dto.username?.trim() || dto.email.split('@')[0]).slice(0, 90);
+    const baseUsername = (dto.username?.trim() || normalizedEmail.split('@')[0]).slice(0, 90);
     const existingUsername = await this.prisma.user.findUnique({
       where: { username: baseUsername },
       select: { id: true },
@@ -182,7 +192,7 @@ export class UsersService {
       const user = await tx.user.create({
         data: {
           name: dto.name.trim(),
-          email: dto.email.trim(),
+          email: normalizedEmail,
           username,
           password: hashedPassword,
           phone: dto.phone?.trim() || null,
@@ -285,6 +295,9 @@ export class UsersService {
       }
       if (dto.role === UserRole.SUPERADMIN && actorRole !== UserRole.SUPERADMIN) {
         throw new ForbiddenException('Chỉ SUPERADMIN mới có quyền gán vai trò SUPERADMIN');
+      }
+      if (actorRole !== UserRole.SUPERADMIN && ROLE_RANK[actorRole] <= ROLE_RANK[dto.role]) {
+        throw new ForbiddenException(`Bạn không có quyền gán vai trò ${dto.role}`);
       }
     }
 
@@ -421,7 +434,7 @@ export class UsersService {
     for (let idx = 0; idx < dataRows.length; idx++) {
       const row = dataRows[idx] || [];
       const name = cellToText(row[colMap.name]);
-      const email = cellToText(row[colMap.email]);
+      const email = cellToText(row[colMap.email]).toLowerCase();
       if (!name && !email) continue;
       total++;
 
@@ -546,7 +559,7 @@ export class UsersService {
   private canManageTarget(actorRole: UserRole, targetRole: UserRole): boolean {
     if (actorRole === UserRole.SUPERADMIN) return true;
     if (actorRole === UserRole.CNBM) {
-      return targetRole !== UserRole.SUPERADMIN;
+      return ROLE_RANK[actorRole] > ROLE_RANK[targetRole];
     }
     return false;
   }

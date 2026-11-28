@@ -12,6 +12,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { HttpStatusCode } from 'axios';
 import { RegisterDto } from './dto/register.dto';
+import { GoogleAuthDto, LogoutDto } from './dto/google-auth.dto';
 import { LoginDto } from './dto/login.dto';
 import { ForgotPasswordDto, ResetPasswordDto } from './dto/password-reset.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
@@ -36,6 +37,13 @@ export class AuthController {
   @ApiOperation({ summary: 'api/v1/auth/login' })
   async login(@Body() dto: LoginDto) {
     return this.authService.login(dto);
+  }
+
+  @Post('google')
+  @HttpCode(HttpStatusCode.Ok)
+  @ApiOperation({ summary: 'api/v1/auth/google' })
+  async googleLogin(@Body() dto: GoogleAuthDto) {
+    return this.authService.googleLogin(dto);
   }
 
   @Post('refresh')
@@ -64,12 +72,15 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('bearer')
   @ApiOperation({ summary: 'api/v1/auth/logout' })
-  async logout(@Req() req: { headers?: { authorization?: string } }) {
+  async logout(
+    @Req() req: { headers?: { authorization?: string } },
+    @Body() body?: LogoutDto,
+  ) {
     const authHeader = req?.headers?.authorization;
     const rawToken = authHeader?.startsWith('Bearer ')
       ? authHeader.slice(7).trim()
       : undefined;
-    return this.authService.logout(rawToken);
+    return this.authService.logout(rawToken, body?.refreshToken);
   }
 
   @Get('me')
