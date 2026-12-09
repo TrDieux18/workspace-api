@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import {
   NotificationPreferenceType,
+  type Prisma,
   UserRole,
   WorkspaceRole,
 } from '@prisma/client';
@@ -15,7 +16,31 @@ import { WorkspaceAccessService } from '@/common/workspace-access.service';
 import { resolveMentionedUserIds } from '@/common/mention.util';
 import { NotificationsService } from '@/api/notifications/notifications.service';
 import { RealtimeEventsService } from '@/api/notifications/realtime-events.service';
-import type { CreateWorkspaceMessageDto } from './dto/chat.dto';
+import type {
+  ChatAttachmentDto,
+  CreateWorkspaceMessageDto,
+} from './dto/chat.dto';
+
+export interface ChatImageAttachment {
+  url: string;
+  name?: string;
+  mimeType?: string;
+  size?: number;
+}
+
+export interface ChatTaskReference {
+  id: string;
+  name: string;
+  priority: string | null;
+  status: string;
+  stageTitle: string | null;
+  stageColor: string | null;
+}
+
+export interface WorkspaceChatMetadata {
+  images?: ChatImageAttachment[];
+  taskRefs?: ChatTaskReference[];
+}
 
 const MESSAGE_USER_SELECT = {
   id: true,
@@ -24,6 +49,15 @@ const MESSAGE_USER_SELECT = {
   email: true,
   avatar: true,
 };
+
+function isSafeAttachmentUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  return (
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://') ||
+    (trimmed.startsWith('/') && !trimmed.startsWith('//'))
+  );
+}
 
 @Injectable()
 export class ChatService {
@@ -60,7 +94,7 @@ export class ChatService {
     return { items, nextCursor, hasMore };
   }
 
-  /** Persists a chat message, broadcasts it to the workspace room, and notifies @mentions. */
+  /** Persists a chat message (text, images, task refs), broadcasts it, and notifies @mentions. */
   async sendMessage(
     workspaceId: string,
     userId: string,
@@ -72,11 +106,23 @@ export class ChatService {
     );
 
     const trimmed = dto.content?.trim() ?? '';
-    if (!trimmed) {
-      throw new BadRequestException('Nội dung tin nhắn không được để trống');
-    }
     if (trimmed.length > 2000) {
       throw new BadRequestException('Tin nhắn tối đa 2000 ký tự');
+    }
+
+    const images = this.sanitizeAttachments(dto.attachments);
+    const taskRefs = await this.resolveTaskReferences(workspaceId, dto.taskIds);
+
+    if (!trimmed && images.length === 0 && taskRefs.length === 0) {
+      throw new BadRequestException('Nội dung tin nhắn không được để trống');
+    }
+
+    const metadata: WorkspaceChatMetadata = {};
+    if (images.length > 0) {
+      metadata.images = images;
+    }
+    if (taskRefs.length > 0) {
+      metadata.taskRefs = taskRefs;
     }
 
     const created = await this.prisma.workspaceMessage.create({
@@ -84,6 +130,9 @@ export class ChatService {
         workspaceId,
         userId,
         content: trimmed,
+        ...(Object.keys(metadata).length > 0
+          ? { metadata: metadata as Prisma.InputJsonValue }
+          : {}),
       },
       include: {
         user: { select: MESSAGE_USER_SELECT },
@@ -97,7 +146,7 @@ export class ChatService {
       message: created,
     });
 
-    if (this.notificationsService) {
+    if (this.notificationsService && trimmed) {
       void this.notifyChatMentions(
         workspaceId,
         workspace.name,
@@ -109,6 +158,75 @@ export class ChatService {
     }
 
     return created;
+  }
+
+  private sanitizeAttachments(
+    rawAttachments?: ChatAttachmentDto[],
+  ): ChatImageAttachment[] {
+    if (!Array.isArray(rawAttachments) || rawAttachments.length === 0) {
+      return [];
+    }
+
+    const sanitized: ChatImageAttachment[] = [];
+    for (const item of rawAttachments.slice(0, 5)) {
+      if (!item?.url || !isSafeAttachmentUrl(item.url)) continue;
+      sanitized.push({
+        url: item.url.trim(),
+        ...(item.name ? { name: item.name.trim().slice(0, 255) } : {}),
+        ...(item.mimeType ? { mimeType: item.mimeType.trim().slice(0, 100) } : {}),
+        ...(typeof item.size === 'number' && item.size >= 0
+          ? { size: item.size }
+          : {}),
+      });
+    }
+    return sanitized;
+  }
+
+  private async resolveTaskReferences(
+    workspaceId: string,
+    rawTaskIds?: string[],
+  ): Promise<ChatTaskReference[]> {
+    if (!Array.isArray(rawTaskIds) || rawTaskIds.length === 0) {
+      return [];
+    }
+    if (!this.prisma.activity?.findMany) {
+      return [];
+    }
+
+    const uniqueIds = Array.from(
+      new Set(rawTaskIds.map((id) => id?.trim()).filter(Boolean)),
+    ).slice(0, 10);
+    if (uniqueIds.length === 0) return [];
+
+    const tasks = await this.prisma.activity.findMany({
+      where: {
+        id: { in: uniqueIds },
+        workspaceId,
+      },
+      select: {
+        id: true,
+        name: true,
+        priority: true,
+        status: true,
+        stage: { select: { title: true, color: true } },
+      },
+    });
+
+    const byId = new Map(tasks.map((t) => [t.id, t]));
+    const ordered: ChatTaskReference[] = [];
+    for (const id of uniqueIds) {
+      const task = byId.get(id);
+      if (!task) continue;
+      ordered.push({
+        id: task.id,
+        name: task.name,
+        priority: task.priority ?? null,
+        status: task.status,
+        stageTitle: task.stage?.title ?? null,
+        stageColor: task.stage?.color ?? null,
+      });
+    }
+    return ordered;
   }
 
   /** Soft-deletes a workspace chat message (author, workspace owner/admin, or SUPERADMIN). */

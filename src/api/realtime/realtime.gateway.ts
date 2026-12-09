@@ -15,6 +15,7 @@ import { WorkspaceAccessService } from '@/common/workspace-access.service';
 import { RealtimeEventsService } from '@/api/notifications/realtime-events.service';
 import { PresenceService } from '@/api/presence/presence.service';
 import { ChatService } from '@/api/chat/chat.service';
+import type { ChatAttachmentDto } from '@/api/chat/dto/chat.dto';
 
 interface WorkspaceJoinPayload {
   workspaceId?: string;
@@ -23,6 +24,8 @@ interface WorkspaceJoinPayload {
 interface ChatSendPayload {
   workspaceId?: string;
   content?: string;
+  attachments?: ChatAttachmentDto[];
+  taskIds?: string[];
 }
 
 interface ChatDeletePayload {
@@ -225,12 +228,16 @@ export class RealtimeGateway
     const userId = this.requireUserId(client);
     const workspaceId =
       payload?.workspaceId?.trim() || this.socketWorkspace.get(client.id);
-    const content = payload?.content ?? '';
+    const content = typeof payload?.content === 'string' ? payload.content : '';
+    const attachments = Array.isArray(payload?.attachments)
+      ? payload.attachments
+      : undefined;
+    const taskIds = Array.isArray(payload?.taskIds) ? payload.taskIds : undefined;
 
     if (!workspaceId) {
       throw new WsException('Thiếu workspaceId');
     }
-    if (typeof content !== 'string' || !content.trim()) {
+    if (!content.trim() && !attachments?.length && !taskIds?.length) {
       throw new WsException('Nội dung tin nhắn không được để trống');
     }
     if (content.trim().length > 2000) {
@@ -239,6 +246,8 @@ export class RealtimeGateway
 
     const message = await this.chatService.sendMessage(workspaceId, userId, {
       content,
+      attachments,
+      taskIds,
     });
     return { ok: true, message };
   }

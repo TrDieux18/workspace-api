@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { UserRole, WorkspaceRole } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { ChatService } from './chat.service';
@@ -11,6 +11,9 @@ describe('ChatService', () => {
         create: vi.fn(),
         findUnique: vi.fn(),
         update: vi.fn(),
+      },
+      activity: {
+        findMany: vi.fn().mockResolvedValue([]),
       },
       workspaceMember: {
         findMany: vi.fn().mockResolvedValue([
@@ -122,5 +125,89 @@ describe('ChatService', () => {
     await expect(service.deleteMessage('ws-1', 'msg-9', 'u-1')).rejects.toThrow(
       ForbiddenException,
     );
+  });
+
+  it('supports image-only and /task references in metadata while blocking unsafe URLs', async () => {
+    const { service, prisma, realtimeEvents } = createDeps();
+    prisma.activity.findMany.mockResolvedValue([
+      {
+        id: 'task-1',
+        name: 'Chấm thi cuối kỳ',
+        priority: 'high',
+        status: 'in_progress',
+        stage: { title: 'Đang làm', color: '#8b5cf6' },
+      },
+    ]);
+    prisma.workspaceMessage.create.mockImplementation(
+      async ({ data }: { data: Record<string, unknown> }) => ({
+        id: 'msg-img-1',
+        ...data,
+        createdAt: new Date(),
+        user: { id: 'u-1', name: 'An', username: 'an', email: 'an@ptit.edu.vn', avatar: null },
+      }),
+    );
+
+    const created = await service.sendMessage('ws-1', 'u-1', {
+      content: '',
+      attachments: [
+        {
+          url: 'https://res.cloudinary.com/demo/image/upload/v1/sample.png',
+          name: 'sample.png',
+          mimeType: 'image/png',
+          size: 1024,
+        },
+        {
+          url: 'javascript:alert(1)',
+          name: 'evil.png',
+        },
+      ],
+      taskIds: ['task-1', 'task-other-ws'],
+    });
+
+    expect(created.id).toBe('msg-img-1');
+    expect(prisma.activity.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: { in: ['task-1', 'task-other-ws'] }, workspaceId: 'ws-1' },
+      }),
+    );
+    expect(prisma.workspaceMessage.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          content: '',
+          metadata: {
+            images: [
+              {
+                url: 'https://res.cloudinary.com/demo/image/upload/v1/sample.png',
+                name: 'sample.png',
+                mimeType: 'image/png',
+                size: 1024,
+              },
+            ],
+            taskRefs: [
+              {
+                id: 'task-1',
+                name: 'Chấm thi cuối kỳ',
+                priority: 'high',
+                status: 'in_progress',
+                stageTitle: 'Đang làm',
+                stageColor: '#8b5cf6',
+              },
+            ],
+          },
+        }),
+      }),
+    );
+    expect(realtimeEvents.emitWorkspaceChat).toHaveBeenCalled();
+  });
+
+  it('rejects empty message when neither text, image, nor task is attached', async () => {
+    const { service } = createDeps();
+
+    await expect(
+      service.sendMessage('ws-1', 'u-1', {
+        content: '   ',
+        attachments: [{ url: 'javascript:alert(1)' }],
+      }),
+    ).rejects.toThrow(BadRequestException);
   });
 });
