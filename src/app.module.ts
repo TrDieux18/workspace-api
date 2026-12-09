@@ -22,6 +22,9 @@ import { UploadModule } from './api/upload/upload.module';
 import { BackgroundModule } from './background/background.module';
 import { ExamSchedulesModule } from './api/exam-schedules/exam-schedules.module';
 import { TenantsModule } from './api/tenants/tenants.module';
+import { PresenceModule } from './api/presence/presence.module';
+import { ChatModule } from './api/chat/chat.module';
+import { RealtimeModule } from './api/realtime/realtime.module';
 
 @Module({
   imports: [
@@ -49,6 +52,9 @@ import { TenantsModule } from './api/tenants/tenants.module';
     BackgroundModule,
     ExamSchedulesModule,
     TenantsModule,
+    PresenceModule,
+    ChatModule,
+    RealtimeModule,
   ],
   controllers: [AppController],
   providers: [AppService],

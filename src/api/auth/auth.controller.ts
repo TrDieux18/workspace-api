@@ -19,11 +19,15 @@ import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { ChangePasswordDto, UpdateProfileDto } from './dto/update-profile.dto';
 import { JwtAuthGuard } from '@/guards/jwt-auth.guard';
 import { CurrentUser } from '@/decorators/current-user.decorator';
+import { RealtimeEventsService } from '@/api/notifications/realtime-events.service';
 
 @ApiTags('Auth')
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly realtimeEvents: RealtimeEventsService,
+  ) {}
 
   @Post('register')
   @HttpCode(HttpStatusCode.Created)
@@ -81,6 +85,15 @@ export class AuthController {
       ? authHeader.slice(7).trim()
       : undefined;
     return this.authService.logout(rawToken, body?.refreshToken);
+  }
+
+  @Post('ws-ticket')
+  @HttpCode(HttpStatusCode.Ok)
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth('bearer')
+  @ApiOperation({ summary: 'Cấp ticket ngắn hạn dùng 1 lần để kết nối WebSocket' })
+  issueWsTicket(@CurrentUser('id') userId: string) {
+    return this.realtimeEvents.issueWsTicket(userId);
   }
 
   @Get('me')

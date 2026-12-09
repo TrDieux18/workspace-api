@@ -1,0 +1,126 @@
+import { ForbiddenException } from '@nestjs/common';
+import { UserRole, WorkspaceRole } from '@prisma/client';
+import { describe, expect, it, vi } from 'vitest';
+import { ChatService } from './chat.service';
+
+describe('ChatService', () => {
+  const createDeps = () => {
+    const prisma = {
+      workspaceMessage: {
+        findMany: vi.fn(),
+        create: vi.fn(),
+        findUnique: vi.fn(),
+        update: vi.fn(),
+      },
+      workspaceMember: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            user: {
+              id: 'u-2',
+              username: 'minh.nguyen',
+              email: 'minh.nguyen@ptit.edu.vn',
+            },
+          },
+        ]),
+      },
+      user: {
+        findUnique: vi.fn().mockResolvedValue({ role: UserRole.GV }),
+      },
+    };
+    const workspaceAccess = {
+      verifyAccess: vi.fn().mockResolvedValue({
+        id: 'ws-1',
+        name: 'KTPM',
+        ownerId: 'u-owner',
+        members: [{ role: WorkspaceRole.member }],
+      }),
+    };
+    const notificationsService = {
+      notifyUser: vi.fn().mockResolvedValue({ skipped: false }),
+    };
+    const realtimeEvents = {
+      emitWorkspaceChat: vi.fn(),
+    };
+
+    return {
+      prisma,
+      workspaceAccess,
+      notificationsService,
+      realtimeEvents,
+      service: new ChatService(
+        prisma as never,
+        workspaceAccess as never,
+        notificationsService as never,
+        realtimeEvents as never,
+      ),
+    };
+  };
+
+  it('sends workspace chat message, broadcasts WS event, and notifies @mentions without email spam', async () => {
+    const { service, prisma, realtimeEvents, notificationsService } = createDeps();
+    prisma.workspaceMessage.create.mockResolvedValue({
+      id: 'msg-1',
+      workspaceId: 'ws-1',
+      userId: 'u-1',
+      content: 'Chào @minh.nguyen xem giúp nhé',
+      createdAt: new Date(),
+      user: { id: 'u-1', name: 'An', username: 'an', email: 'an@ptit.edu.vn', avatar: null },
+    });
+
+    const msg = await service.sendMessage('ws-1', 'u-1', {
+      content: '  Chào @minh.nguyen xem giúp nhé  ',
+    });
+
+    expect(msg.id).toBe('msg-1');
+    expect(realtimeEvents.emitWorkspaceChat).toHaveBeenCalledWith(
+      'ws-1',
+      expect.objectContaining({
+        action: 'created',
+        messageId: 'msg-1',
+      }),
+    );
+
+    // Flush fire-and-forget mention promise
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(notificationsService.notifyUser).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 'u-2',
+        type: 'chat_mention',
+        sendEmail: false,
+        data: { workspaceId: 'ws-1', messageId: 'msg-1' },
+        actionPath: '/dashboard/chat?messageId=msg-1',
+      }),
+    );
+  });
+
+  it('lists messages chronologically and reports cursor pagination metadata', async () => {
+    const { service, prisma } = createDeps();
+    prisma.workspaceMessage.findMany.mockResolvedValue([
+      { id: 'm-3', content: 'three' },
+      { id: 'm-2', content: 'two' },
+      { id: 'm-1', content: 'one' }, // extra item signaling hasMore
+    ]);
+
+    const res = await service.listMessages('ws-1', 'u-1', undefined, 2);
+
+    expect(res.hasMore).toBe(true);
+    expect(res.nextCursor).toBe('m-2');
+    expect(res.items.map((m) => m.id)).toEqual(['m-2', 'm-3']);
+  });
+
+  it('blocks non-author non-admin from deleting another user message', async () => {
+    const { service, prisma } = createDeps();
+    prisma.workspaceMessage.findUnique.mockResolvedValue({
+      id: 'msg-9',
+      workspaceId: 'ws-1',
+      userId: 'u-2',
+      deletedAt: null,
+    });
+
+    await expect(service.deleteMessage('ws-1', 'msg-9', 'u-1')).rejects.toThrow(
+      ForbiddenException,
+    );
+  });
+});

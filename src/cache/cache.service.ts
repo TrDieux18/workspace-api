@@ -14,6 +14,11 @@ export class CacheService implements OnModuleInit, OnModuleDestroy {
   private client: Redis | null = null;
   private subscriber: Redis | null = null;
   private readonly listeners = new Map<string, Set<(msg: string) => void>>();
+  private readonly memoryZsets = new Map<string, Map<string, number>>();
+  private readonly memoryTransient = new Map<
+    string,
+    { raw: string; expiresAt: number }
+  >();
 
   constructor(private readonly configService?: ConfigService) {
     const rawTtl = Number(
@@ -246,5 +251,191 @@ export class CacheService implements OnModuleInit, OnModuleDestroy {
         }`,
       );
     }
+  }
+
+  /** Stores a short-lived value in Redis or falls back to in-memory TTL map. */
+  async setTransient(
+    key: string,
+    value: unknown,
+    ttlSeconds: number,
+  ): Promise<void> {
+    const ttl = Math.max(1, Math.floor(ttlSeconds));
+    const serialized = JSON.stringify(value);
+    if (this.isAvailable() && this.client) {
+      try {
+        await this.client.set(key, serialized, 'EX', ttl);
+        return;
+      } catch (error) {
+        this.logger.warn(
+          `Transient set failed for "${key}": ${
+            error instanceof Error ? error.message : 'Unknown error'
+          }`,
+        );
+      }
+    }
+
+    this.memoryTransient.set(key, {
+      raw: serialized,
+      expiresAt: Date.now() + ttl * 1000,
+    });
+  }
+
+  async getTransient<T>(key: string): Promise<T | null> {
+    if (this.isAvailable() && this.client) {
+      try {
+        const raw = await this.client.get(key);
+        if (raw === null) return null;
+        return JSON.parse(raw) as T;
+      } catch {
+        // Fall through to in-memory map if Redis fails transiently.
+      }
+    }
+
+    const entry = this.memoryTransient.get(key);
+    if (!entry) return null;
+    if (Date.now() > entry.expiresAt) {
+      this.memoryTransient.delete(key);
+      return null;
+    }
+    try {
+      return JSON.parse(entry.raw) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Atomically reads and deletes a single-use transient entry (e.g., WS ticket). */
+  async consumeTransient<T>(key: string): Promise<T | null> {
+    if (this.isAvailable() && this.client) {
+      try {
+        const raw = await this.client.getdel(key);
+        if (raw === null) return null;
+        return JSON.parse(raw) as T;
+      } catch {
+        // Fallback when getdel is unavailable or client errored.
+      }
+    }
+
+    const value = await this.getTransient<T>(key);
+    this.memoryTransient.delete(key);
+    return value;
+  }
+
+  async zadd(
+    key: string,
+    score: number,
+    member: string,
+    expireSeconds?: number,
+  ): Promise<void> {
+    if (this.isAvailable() && this.client) {
+      try {
+        await this.client.zadd(key, score, member);
+        if (expireSeconds && expireSeconds > 0) {
+          await this.client.expire(key, Math.floor(expireSeconds));
+        }
+        return;
+      } catch (error) {
+        this.logger.warn(
+          `Redis zadd failed for "${key}": ${
+            error instanceof Error ? error.message : 'Unknown error'
+          }`,
+        );
+      }
+    }
+
+    let zset = this.memoryZsets.get(key);
+    if (!zset) {
+      zset = new Map();
+      this.memoryZsets.set(key, zset);
+    }
+    zset.set(member, score);
+  }
+
+  async zrem(key: string, member: string): Promise<number> {
+    if (this.isAvailable() && this.client) {
+      try {
+        return await this.client.zrem(key, member);
+      } catch (error) {
+        this.logger.warn(
+          `Redis zrem failed for "${key}": ${
+            error instanceof Error ? error.message : 'Unknown error'
+          }`,
+        );
+      }
+    }
+
+    const zset = this.memoryZsets.get(key);
+    if (!zset) return 0;
+    const deleted = zset.delete(member) ? 1 : 0;
+    if (zset.size === 0) {
+      this.memoryZsets.delete(key);
+    }
+    return deleted;
+  }
+
+  async zrangeByScore(
+    key: string,
+    min: number | '-inf',
+    max: number | '+inf',
+  ): Promise<string[]> {
+    if (this.isAvailable() && this.client) {
+      try {
+        return await this.client.zrangebyscore(key, min, max);
+      } catch (error) {
+        this.logger.warn(
+          `Redis zrangebyscore failed for "${key}": ${
+            error instanceof Error ? error.message : 'Unknown error'
+          }`,
+        );
+      }
+    }
+
+    const zset = this.memoryZsets.get(key);
+    if (!zset) return [];
+    const low = min === '-inf' ? Number.NEGATIVE_INFINITY : min;
+    const high = max === '+inf' ? Number.POSITIVE_INFINITY : max;
+    return Array.from(zset.entries())
+      .filter(([, score]) => score >= low && score <= high)
+      .sort((a, b) => a[1] - b[1])
+      .map(([member]) => member);
+  }
+
+  /** Returns members removed inside the score range so callers can emit offline events. */
+  async zremRangeByScore(
+    key: string,
+    min: number | '-inf',
+    max: number | '+inf',
+  ): Promise<string[]> {
+    if (this.isAvailable() && this.client) {
+      try {
+        const expired = await this.client.zrangebyscore(key, min, max);
+        if (expired.length > 0) {
+          await this.client.zrem(key, ...expired);
+        }
+        return expired;
+      } catch (error) {
+        this.logger.warn(
+          `Redis zremRangeByScore failed for "${key}": ${
+            error instanceof Error ? error.message : 'Unknown error'
+          }`,
+        );
+      }
+    }
+
+    const zset = this.memoryZsets.get(key);
+    if (!zset) return [];
+    const low = min === '-inf' ? Number.NEGATIVE_INFINITY : min;
+    const high = max === '+inf' ? Number.POSITIVE_INFINITY : max;
+    const removed: string[] = [];
+    for (const [member, score] of zset.entries()) {
+      if (score >= low && score <= high) {
+        removed.push(member);
+        zset.delete(member);
+      }
+    }
+    if (zset.size === 0) {
+      this.memoryZsets.delete(key);
+    }
+    return removed;
   }
 }

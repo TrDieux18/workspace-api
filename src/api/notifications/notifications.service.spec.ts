@@ -47,11 +47,47 @@ describe('NotificationsService', () => {
 
     expect(res.skipped).toBe(false);
     expect(res.emailSent).toBe(true);
-    expect(prisma.notification.create).toHaveBeenCalled();
+    expect(prisma.notification.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          userId: 'u-1',
+          type: 'task_assigned',
+        }),
+      }),
+    );
     expect(mailService.sendNotificationEmail).toHaveBeenCalledWith(
       expect.objectContaining({
         to: 'user@example.com',
         title: 'Bạn được giao việc',
+      }),
+    );
+  });
+
+  it('merges actionPath and actionLabel into notification.data for CTA navigation', async () => {
+    const { service, prisma } = createDeps();
+
+    await service.notifyUser({
+      userId: 'u-1',
+      title: 'Nhắc tên',
+      message: 'Ping',
+      type: 'task_mention',
+      data: { workspaceId: 'ws-1', activityId: 'act-1', commentId: 'cmt-1' },
+      actionPath: '/dashboard?taskId=act-1&tab=comments&commentId=cmt-1',
+      actionLabel: 'Xem bình luận',
+      sendEmail: false,
+    });
+
+    expect(prisma.notification.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          data: {
+            workspaceId: 'ws-1',
+            activityId: 'act-1',
+            commentId: 'cmt-1',
+            actionPath: '/dashboard?taskId=act-1&tab=comments&commentId=cmt-1',
+            actionLabel: 'Xem bình luận',
+          },
+        }),
       }),
     );
   });

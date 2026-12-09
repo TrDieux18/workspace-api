@@ -9,6 +9,7 @@ import {
 import { PrismaService } from '@/prisma/prisma.service';
 import { CacheService } from '@/cache/cache.service';
 import { WorkspaceAccessService } from '@/common/workspace-access.service';
+import { resolveMentionedUserIds } from '@/common/mention.util';
 import { NotificationsService } from '@/api/notifications/notifications.service';
 import { RealtimeEventsService } from '@/api/notifications/realtime-events.service';
 import {
@@ -352,8 +353,12 @@ export class ActivitiesService {
             message: `Bạn vừa được gán thực hiện công việc "${created.name}".`,
             type: 'task_assigned',
             preferenceType: NotificationPreferenceType.task_assigned,
-            data: { activityId: created.id, workspaceId: dto.workspaceId },
-            actionPath: '/dashboard/my-tasks',
+            data: {
+              activityId: created.id,
+              workspaceId: dto.workspaceId,
+              tab: 'details',
+            },
+            actionPath: `/dashboard?taskId=${created.id}&tab=details`,
             actionLabel: 'Mở công việc',
             badge: 'Giao việc',
           }),
@@ -718,8 +723,12 @@ export class ActivitiesService {
           message: `Bạn vừa được gán thực hiện công việc "${activity.name}".`,
           type: 'task_assigned',
           preferenceType: NotificationPreferenceType.task_assigned,
-          data: { activityId, workspaceId: activity.workspaceId },
-          actionPath: '/dashboard/my-tasks',
+          data: {
+            activityId,
+            workspaceId: activity.workspaceId,
+            tab: 'details',
+          },
+          actionPath: `/dashboard?taskId=${activityId}&tab=details`,
           actionLabel: 'Mở công việc',
           badge: 'Giao việc',
         })
@@ -1071,68 +1080,55 @@ export class ActivitiesService {
       activityId,
       workspaceId: activity.workspaceId,
       actorId: userId,
+      commentId: comment.id,
     });
 
     if (this.notificationsService) {
-      void this.notifyCommentWatchers(
+      void this.notifyCommentWatchers({
         activityId,
-        activity.workspaceId,
-        activity.name,
-        comment.user?.name || comment.user?.email || 'Thành viên',
-        dto.content,
-        userId,
-      ).catch(() => undefined);
+        workspaceId: activity.workspaceId,
+        activityName: activity.name,
+        commentId: comment.id,
+        parentCommentId: dto.parentCommentId,
+        actorName: comment.user?.name || comment.user?.email || 'Thành viên',
+        content: dto.content,
+        actorId: userId,
+      }).catch(() => undefined);
     }
 
     return comment;
   }
 
-  private extractMentionHandles(content: string): string[] {
-    const handles = new Set<string>();
-    const regex = /@([a-zA-Z0-9._-]{2,64})/g;
-    for (const match of content.matchAll(regex)) {
-      handles.add(match[1].toLowerCase());
-    }
-    return Array.from(handles);
-  }
+  private async notifyCommentWatchers(params: {
+    activityId: string;
+    workspaceId: string;
+    activityName: string;
+    commentId: string;
+    parentCommentId?: string;
+    actorName: string;
+    content: string;
+    actorId: string;
+  }) {
+    const {
+      activityId,
+      workspaceId,
+      activityName,
+      commentId,
+      parentCommentId,
+      actorName,
+      content,
+      actorId,
+    } = params;
 
-  private async notifyCommentWatchers(
-    activityId: string,
-    workspaceId: string,
-    activityName: string,
-    actorName: string,
-    content: string,
-    actorId: string,
-  ) {
-    const handles = this.extractMentionHandles(content);
-    const mentionedUserIds = new Set<string>();
+    const mentionedList = await resolveMentionedUserIds(
+      this.prisma,
+      workspaceId,
+      content,
+      actorId,
+    );
+    const mentionedUserIds = new Set(mentionedList);
 
-    if (handles.length > 0) {
-      const handleSet = new Set(handles);
-      const members = await this.prisma.workspaceMember.findMany({
-        where: { workspaceId, status: WorkspaceMemberStatus.active },
-        select: {
-          user: { select: { id: true, username: true, email: true } },
-        },
-      });
-      for (const member of members) {
-        const memberUser = member.user;
-        if (!memberUser || memberUser.id === actorId) continue;
-        const username = memberUser.username?.trim().toLowerCase();
-        const emailPrefix = memberUser.email
-          ?.split('@')[0]
-          ?.trim()
-          .toLowerCase();
-        if (
-          (username && handleSet.has(username)) ||
-          (emailPrefix && handleSet.has(emailPrefix))
-        ) {
-          mentionedUserIds.add(memberUser.id);
-        }
-      }
-    }
-
-    const [assignees, followers] = await Promise.all([
+    const [assignees, followers, participants, parentComment] = await Promise.all([
       this.prisma.activityAssignee.findMany({
         where: { activityId },
         select: { userId: true },
@@ -1141,18 +1137,40 @@ export class ActivitiesService {
         where: { activityId },
         select: { userId: true },
       }),
+      this.prisma.activityParticipant?.findMany
+        ? this.prisma.activityParticipant.findMany({
+            where: { activityId },
+            select: { userId: true },
+          })
+        : Promise.resolve([]),
+      parentCommentId && this.prisma.activityComment?.findUnique
+        ? this.prisma.activityComment.findUnique({
+            where: { id: parentCommentId },
+            select: { userId: true },
+          })
+        : Promise.resolve(null),
     ]);
 
     const watcherTargets = Array.from(
       new Set([
         ...assignees.map((a) => a.userId),
         ...followers.map((f) => f.userId),
+        ...participants.map((p) => p.userId),
+        ...(parentComment?.userId ? [parentComment.userId] : []),
       ]),
     ).filter((uid) => uid !== actorId && !mentionedUserIds.has(uid));
 
     const snippet = content.trim().slice(0, 140);
+    const actionPath = `/dashboard?taskId=${activityId}&tab=comments&commentId=${commentId}`;
+    const baseData = {
+      activityId,
+      workspaceId,
+      commentId,
+      tab: 'comments',
+    };
+
     await Promise.all([
-      ...Array.from(mentionedUserIds).map((targetId) =>
+      ...mentionedList.map((targetId) =>
         this.notificationsService!.notifyUser({
           userId: targetId,
           senderId: actorId,
@@ -1160,9 +1178,9 @@ export class ActivitiesService {
           message: snippet,
           type: 'task_mention',
           preferenceType: NotificationPreferenceType.task_comment,
-          data: { activityId, workspaceId },
+          data: baseData,
           sendEmail: true,
-          actionPath: '/dashboard',
+          actionPath,
           actionLabel: 'Xem trao đổi',
           badge: 'Nhắc đến bạn',
         }),
@@ -1175,9 +1193,9 @@ export class ActivitiesService {
           message: snippet,
           type: 'task_comment',
           preferenceType: NotificationPreferenceType.task_comment,
-          data: { activityId, workspaceId },
-          actionPath: '/dashboard',
-          actionLabel: 'Xem trao đổi',
+          data: baseData,
+          actionPath,
+          actionLabel: 'Xem bình luận',
           badge: 'Bình luận mới',
         }),
       ),

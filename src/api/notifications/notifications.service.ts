@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException, Optional } from '@nestjs/common';
-import { NotificationPreferenceType } from '@prisma/client';
+import { NotificationPreferenceType, type Prisma } from '@prisma/client';
 import { PrismaService } from '@/prisma/prisma.service';
 import { MailService } from '@/mail/mail.service';
 import {
@@ -138,6 +138,12 @@ export class NotificationsService {
       }
     }
 
+    const mergedData: Record<string, any> = {
+      ...params.data,
+      ...(params.actionPath ? { actionPath: params.actionPath } : {}),
+      ...(params.actionLabel ? { actionLabel: params.actionLabel } : {}),
+    };
+
     const notification = await this.prisma.notification.create({
       data: {
         userId: params.userId,
@@ -145,7 +151,10 @@ export class NotificationsService {
         title: params.title,
         message: params.message,
         type: params.type,
-        data: params.data ?? undefined,
+        data:
+          Object.keys(mergedData).length > 0
+            ? (mergedData as Prisma.InputJsonValue)
+            : undefined,
       },
     });
 
@@ -186,6 +195,19 @@ export class NotificationsService {
     let sentCount = 0;
     let emailSentCount = 0;
 
+    let activityWorkspaceId: string | undefined;
+    if (dto.activityId) {
+      const activity = await this.prisma.activity.findUnique({
+        where: { id: dto.activityId },
+        select: { workspaceId: true },
+      });
+      activityWorkspaceId = activity?.workspaceId;
+    }
+
+    const actionPath = dto.activityId
+      ? `/dashboard?taskId=${dto.activityId}&tab=details`
+      : '/dashboard/my-tasks';
+
     for (const userId of uniqueUserIds) {
       const res = await this.notifyUser({
         userId,
@@ -194,9 +216,17 @@ export class NotificationsService {
         message: dto.message.trim(),
         type: 'reminder',
         preferenceType: NotificationPreferenceType.task_due,
-        data: dto.activityId ? { activityId: dto.activityId } : undefined,
+        data: dto.activityId
+          ? {
+              activityId: dto.activityId,
+              ...(activityWorkspaceId
+                ? { workspaceId: activityWorkspaceId }
+                : {}),
+              tab: 'details',
+            }
+          : undefined,
         sendEmail: dto.sendEmail ?? true,
-        actionPath: '/dashboard/my-tasks',
+        actionPath,
         actionLabel: 'Xem công việc',
         badge: 'Nhắc nhở',
       });

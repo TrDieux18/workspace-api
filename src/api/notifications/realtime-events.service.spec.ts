@@ -40,4 +40,34 @@ describe('RealtimeEventsService', () => {
     sub1.unsubscribe();
     sub2.unsubscribe();
   });
+
+  it('dispatches chat/presence events to onEvent listeners and enforces single-use WS tickets', async () => {
+    const bus = new RealtimeEventsService();
+    const received: string[] = [];
+    const unsub = bus.onEvent((evt) => {
+      received.push(evt.kind);
+    });
+
+    bus.emitWorkspaceChat('ws-1', {
+      action: 'created',
+      workspaceId: 'ws-1',
+      messageId: 'm-1',
+    });
+    bus.emitWorkspacePresence('ws-1', {
+      workspaceId: 'ws-1',
+      userId: 'u-1',
+      status: 'online',
+      lastSeenAt: new Date().toISOString(),
+      onlineUserIds: ['u-1'],
+    });
+    expect(received).toEqual(['chat', 'presence']);
+    unsub();
+
+    const issued = await bus.issueWsTicket('u-42');
+    expect(issued.expiresInSeconds).toBe(30);
+    await expect(bus.consumeWsTicket(issued.ticket)).resolves.toEqual({
+      userId: 'u-42',
+    });
+    await expect(bus.consumeWsTicket(issued.ticket)).resolves.toBeNull();
+  });
 });

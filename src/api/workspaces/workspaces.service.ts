@@ -3,11 +3,13 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '@/prisma/prisma.service';
 import { WorkspaceAccessService } from '@/common/workspace-access.service';
 import { MailService } from '@/mail/mail.service';
+import { RealtimeEventsService } from '@/api/notifications/realtime-events.service';
 import {
   CloudinaryService,
   type UploadedBinaryFile,
@@ -43,6 +45,7 @@ export class WorkspacesService {
     private readonly mailService: MailService,
     private readonly cloudinaryService: CloudinaryService,
     private readonly configService: ConfigService,
+    @Optional() private readonly realtimeEvents?: RealtimeEventsService,
   ) {}
 
   private getInviteSecret(): string {
@@ -674,7 +677,7 @@ export class WorkspacesService {
       });
       const inviteUrl = `${frontendUrl}/invite-members/${token}`;
 
-      await this.prisma.notification.create({
+      const inviteNotification = await this.prisma.notification.create({
         data: {
           userId: target.id,
           senderId: currentUserId,
@@ -685,9 +688,11 @@ export class WorkspacesService {
           data: {
             workspaceId,
             uri: `/invite-members/${token}`,
+            actionPath: `/invite-members/${token}`,
           },
         },
       });
+      this.realtimeEvents?.emitNotification(target.id, inviteNotification);
 
       const emailResult = await this.mailService.sendWorkspaceInvitation({
         to: target.email,
@@ -866,17 +871,28 @@ export class WorkspacesService {
 
     const requesterName = requester?.name || requester?.email || 'Thành viên';
     if (admins.length > 0) {
-      await this.prisma.notification.createMany({
-        data: admins.map((a) => ({
-          userId: a.userId,
-          senderId: userId,
-          workspaceMemberId: member.id,
-          title: 'Có yêu cầu tham gia workspace mới',
-          message: `${requesterName} đã gửi yêu cầu tham gia "${workspace.name}"`,
-          type: 'workspace_request_join',
-          data: { workspaceId, uri: '/dashboard/members' },
-        })),
-      });
+      const notifications = await Promise.all(
+        admins.map((a) =>
+          this.prisma.notification.create({
+            data: {
+              userId: a.userId,
+              senderId: userId,
+              workspaceMemberId: member.id,
+              title: 'Có yêu cầu tham gia workspace mới',
+              message: `${requesterName} đã gửi yêu cầu tham gia "${workspace.name}"`,
+              type: 'workspace_request_join',
+              data: {
+                workspaceId,
+                uri: '/dashboard/members',
+                actionPath: '/dashboard/members',
+              },
+            },
+          }),
+        ),
+      );
+      for (const notif of notifications) {
+        this.realtimeEvents?.emitNotification(notif.userId, notif);
+      }
     }
 
     return { message: 'Đã gửi yêu cầu tham gia workspace' };
@@ -925,7 +941,7 @@ export class WorkspacesService {
       data: { status: WorkspaceMemberStatus.active },
     });
 
-    await this.prisma.notification.create({
+    const acceptedNotification = await this.prisma.notification.create({
       data: {
         userId: targetUserId,
         senderId: currentUserId,
@@ -933,9 +949,14 @@ export class WorkspacesService {
         title: 'Yêu cầu tham gia đã được chấp nhận',
         message: `Bạn đã được duyệt vào workspace "${workspace.name}"`,
         type: 'workspace_request_accepted',
-        data: { workspaceId, uri: '/dashboard' },
+        data: {
+          workspaceId,
+          uri: '/dashboard',
+          actionPath: '/dashboard',
+        },
       },
     });
+    this.realtimeEvents?.emitNotification(targetUserId, acceptedNotification);
 
     return { message: 'Đã duyệt yêu cầu tham gia workspace' };
   }
@@ -962,16 +983,17 @@ export class WorkspacesService {
 
     await this.prisma.workspaceMember.delete({ where: { id: request.id } });
 
-    await this.prisma.notification.create({
+    const rejectedNotification = await this.prisma.notification.create({
       data: {
         userId: targetUserId,
         senderId: currentUserId,
         title: 'Yêu cầu tham gia bị từ chối',
         message: `Yêu cầu tham gia workspace "${workspace.name}" chưa được chấp nhận`,
         type: 'workspace_request_rejected',
-        data: { workspaceId },
+        data: { workspaceId, actionPath: '/dashboard' },
       },
     });
+    this.realtimeEvents?.emitNotification(targetUserId, rejectedNotification);
 
     return { message: 'Đã từ chối yêu cầu tham gia workspace' };
   }

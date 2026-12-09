@@ -159,6 +159,9 @@ describe('Activities Phase 4 Services', () => {
       activityFollow: {
         findMany: vi.fn().mockResolvedValue([]),
       },
+      activityParticipant: {
+        findMany: vi.fn().mockResolvedValue([]),
+      },
     };
     const workspaceAccess = { verifyAccess: vi.fn().mockResolvedValue({}) };
     const notificationsService = {
@@ -190,6 +193,7 @@ describe('Activities Phase 4 Services', () => {
       activityId: 'act-1',
       workspaceId: 'ws-1',
       actorId: 'actor-1',
+      commentId: 'cmt-1',
     });
     expect(notificationsService.notifyUser).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -197,6 +201,7 @@ describe('Activities Phase 4 Services', () => {
         type: 'task_mention',
         preferenceType: NotificationPreferenceType.task_comment,
         sendEmail: true,
+        actionPath: '/dashboard?taskId=act-1&tab=comments&commentId=cmt-1',
       }),
     );
     expect(notificationsService.notifyUser).toHaveBeenCalledWith(

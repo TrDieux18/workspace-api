@@ -258,7 +258,12 @@ describe('AuthService password reset flow', () => {
     };
 
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-      const url = String(input);
+      const url =
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url;
       if (url.includes('oauth2.googleapis.com/tokeninfo')) {
         return new Response(
           JSON.stringify({
