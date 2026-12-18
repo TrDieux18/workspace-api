@@ -62,4 +62,48 @@ describe('MailService', () => {
       }),
     );
   });
+
+  it('retries transient 503/429 Resend failures and stops immediately on 400', async () => {
+    const configService = {
+      get: vi.fn((key: string) =>
+        key === 'RESEND_API_KEY' ? 're_test_retry' : undefined,
+      ),
+    };
+    const service = new MailService(configService as never);
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        json: vi.fn().mockResolvedValue({ message: 'Upstream busy' }),
+      } as never)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: vi.fn().mockResolvedValue({ id: 'email_recovered' }),
+      } as never);
+
+    const recovered = await service.sendEmail({
+      to: 'gv@ptit.edu.vn',
+      subject: 'Retry test',
+      html: '<p>Hi</p>',
+    });
+    expect(recovered).toEqual({ sent: true, id: 'email_recovered' });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    fetchSpy.mockResolvedValueOnce({
+      ok: false,
+      status: 400,
+      json: vi.fn().mockResolvedValue({ message: 'Invalid recipient' }),
+    } as never);
+
+    const fatal = await service.sendEmail({
+      to: 'bad',
+      subject: 'Bad req',
+      html: '<p>Hi</p>',
+    });
+    expect(fatal).toEqual({ sent: false, reason: 'Invalid recipient' });
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+  });
 });

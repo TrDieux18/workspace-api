@@ -3,8 +3,11 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   UseGuards,
@@ -16,6 +19,7 @@ import { ChatService } from './chat.service';
 import {
   CreateWorkspaceMessageDto,
   ListWorkspaceMessagesQueryDto,
+  TogglePinMessageDto,
 } from './dto/chat.dto';
 
 @ApiTags('Workspace Chat')
@@ -37,7 +41,37 @@ export class ChatController {
       userId,
       query.cursor,
       query.limit,
+      query.search,
+      query.pinnedOnly,
     );
+  }
+
+  @Get('pinned')
+  @ApiOperation({ summary: 'Lấy danh sách tin nhắn đang được ghim trong workspace' })
+  listPinned(
+    @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.chatService.listPinnedMessages(workspaceId, userId);
+  }
+
+  @Get('unread-count')
+  @ApiOperation({ summary: 'Đếm số tin nhắn chưa đọc của người dùng trong workspace' })
+  getUnreadCount(
+    @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.chatService.getUnreadCount(workspaceId, userId);
+  }
+
+  @Post('read')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Đánh dấu đã đọc tất cả tin nhắn chat trong workspace' })
+  markAsRead(
+    @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.chatService.markAsRead(workspaceId, userId);
   }
 
   @Post('messages')
@@ -48,6 +82,22 @@ export class ChatController {
     @Body() dto: CreateWorkspaceMessageDto,
   ) {
     return this.chatService.sendMessage(workspaceId, userId, dto);
+  }
+
+  @Patch('messages/:messageId/pin')
+  @ApiOperation({ summary: 'Ghim hoặc bỏ ghim tin nhắn (Owner/Admin)' })
+  togglePin(
+    @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
+    @Param('messageId', ParseUUIDPipe) messageId: string,
+    @CurrentUser('id') userId: string,
+    @Body() dto: TogglePinMessageDto,
+  ) {
+    return this.chatService.togglePinMessage(
+      workspaceId,
+      messageId,
+      userId,
+      dto?.isPinned,
+    );
   }
 
   @Delete('messages/:messageId')

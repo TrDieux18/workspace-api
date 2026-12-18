@@ -20,6 +20,7 @@ describe('WorkspacesService', () => {
       workspaceMember: {
         findUnique: vi.fn(),
         findFirst: vi.fn(),
+        findMany: vi.fn().mockResolvedValue([]),
         upsert: vi.fn(),
         update: vi.fn(),
         updateMany: vi.fn(),
@@ -117,7 +118,7 @@ describe('WorkspacesService', () => {
       .mockResolvedValueOnce(null);
     prisma.user.findUnique.mockResolvedValueOnce({ name: 'User Two', email: 'u2@test.com' });
     prisma.workspaceMember.upsert.mockResolvedValueOnce({ id: 'wm-1' });
-    prisma.workspaceMember.findMany = vi.fn().mockResolvedValueOnce([{ userId: 'owner-1' }]);
+    prisma.workspaceMember.findMany.mockResolvedValueOnce([{ userId: 'owner-1' }]);
 
     const privRes = await service.verifyInviteToken('privcode123', 'user-2');
     expect(privRes.status).toBe('pending');

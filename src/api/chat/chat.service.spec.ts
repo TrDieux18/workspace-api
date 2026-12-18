@@ -11,11 +11,14 @@ describe('ChatService', () => {
         create: vi.fn(),
         findUnique: vi.fn(),
         update: vi.fn(),
+        count: vi.fn().mockResolvedValue(0),
       },
       activity: {
         findMany: vi.fn().mockResolvedValue([]),
       },
       workspaceMember: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         findMany: vi.fn().mockResolvedValue([
           {
             user: {
@@ -209,5 +212,84 @@ describe('ChatService', () => {
         attachments: [{ url: 'javascript:alert(1)' }],
       }),
     ).rejects.toThrow(BadRequestException);
+  });
+
+  it('supports search filter, persistent unread count, markAsRead, and admin-only pinning', async () => {
+    const { service, prisma, workspaceAccess, realtimeEvents } = createDeps();
+
+    prisma.workspaceMessage.findMany.mockResolvedValue([]);
+    await service.listMessages('ws-1', 'u-1', undefined, 25, '  lịch thi ');
+    expect(prisma.workspaceMessage.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          workspaceId: 'ws-1',
+          deletedAt: null,
+          content: { contains: 'lịch thi', mode: 'insensitive' },
+        }),
+      }),
+    );
+
+    const lastRead = new Date('2026-12-18T10:00:00Z');
+    prisma.workspaceMember.findUnique.mockResolvedValueOnce({
+      lastReadChatAt: lastRead,
+    });
+    prisma.workspaceMessage.count.mockResolvedValueOnce(4);
+
+    await expect(service.getUnreadCount('ws-1', 'u-1')).resolves.toEqual({
+      unreadCount: 4,
+    });
+    expect(prisma.workspaceMessage.count).toHaveBeenCalledWith({
+      where: {
+        workspaceId: 'ws-1',
+        deletedAt: null,
+        userId: { not: 'u-1' },
+        createdAt: { gt: lastRead },
+      },
+    });
+
+    const readRes = await service.markAsRead('ws-1', 'u-1');
+    expect(readRes.ok).toBe(true);
+    expect(prisma.workspaceMember.updateMany).toHaveBeenCalled();
+
+    // Non-admin member cannot pin
+    prisma.workspaceMessage.findUnique.mockResolvedValueOnce({
+      id: 'msg-1',
+      workspaceId: 'ws-1',
+      isPinned: false,
+      deletedAt: null,
+    });
+    await expect(service.togglePinMessage('ws-1', 'msg-1', 'u-1')).rejects.toThrow(
+      ForbiddenException,
+    );
+
+    // Admin can pin & broadcast chat:pinned
+    workspaceAccess.verifyAccess.mockResolvedValueOnce({
+      id: 'ws-1',
+      ownerId: 'u-owner',
+      members: [{ role: WorkspaceRole.admin }],
+    });
+    prisma.workspaceMessage.findUnique.mockResolvedValueOnce({
+      id: 'msg-1',
+      workspaceId: 'ws-1',
+      isPinned: false,
+      deletedAt: null,
+    });
+    prisma.workspaceMessage.update.mockResolvedValueOnce({
+      id: 'msg-1',
+      workspaceId: 'ws-1',
+      isPinned: true,
+      content: 'Quan trọng',
+    });
+
+    const pinned = await service.togglePinMessage('ws-1', 'msg-1', 'u-admin');
+    expect(pinned.isPinned).toBe(true);
+    expect(realtimeEvents.emitWorkspaceChat).toHaveBeenCalledWith(
+      'ws-1',
+      expect.objectContaining({
+        action: 'pinned',
+        messageId: 'msg-1',
+        isPinned: true,
+      }),
+    );
   });
 });

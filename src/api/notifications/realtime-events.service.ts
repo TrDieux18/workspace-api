@@ -20,9 +20,10 @@ export interface WorkspaceActivityEvent {
 }
 
 export interface WorkspaceChatEvent {
-  action: 'created' | 'deleted';
+  action: 'created' | 'deleted' | 'pinned';
   workspaceId: string;
   messageId: string;
+  isPinned?: boolean;
   message?: unknown;
 }
 

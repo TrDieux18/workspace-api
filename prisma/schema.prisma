@@ -240,13 +240,14 @@ model Workspace {
 }
 
 model WorkspaceMember {
-  id          String                @id @default(uuid()) @db.Uuid
-  workspaceId String                @db.Uuid
-  userId      String                @db.Uuid
-  role        WorkspaceRole         @default(member)
-  status      WorkspaceMemberStatus @default(pending)
-  type        WorkspaceMemberType   @default(normal)
-  createdAt   DateTime              @default(now()) @db.Timestamptz()
+  id             String                @id @default(uuid()) @db.Uuid
+  workspaceId    String                @db.Uuid
+  userId         String                @db.Uuid
+  role           WorkspaceRole         @default(member)
+  status         WorkspaceMemberStatus @default(pending)
+  type           WorkspaceMemberType   @default(normal)
+  lastReadChatAt DateTime?             @map("last_read_chat_at") @db.Timestamptz()
+  createdAt      DateTime              @default(now()) @db.Timestamptz()
   updatedAt   DateTime              @default(now()) @updatedAt @db.Timestamptz()
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
@@ -760,6 +761,7 @@ model WorkspaceMessage {
   userId      String    @map("user_id") @db.Uuid
   content     String    @db.Text
   metadata    Json?
+  isPinned    Boolean   @default(false) @map("is_pinned")
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
   deletedAt   DateTime? @map("deleted_at") @db.Timestamptz()

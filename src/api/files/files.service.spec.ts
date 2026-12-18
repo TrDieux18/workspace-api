@@ -1,4 +1,5 @@
 import { NotFoundException } from '@nestjs/common';
+import { UserRole } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { FilesService } from './files.service';
 
@@ -63,7 +64,9 @@ describe('FilesService', () => {
 
   it('throws NotFoundException when file is missing', async () => {
     const { service } = createDeps();
-    await expect(service.findOne('missing')).rejects.toThrow(NotFoundException);
+    await expect(
+      service.findOne('missing', 'user-1', UserRole.GV),
+    ).rejects.toThrow(NotFoundException);
   });
 
   it('soft deletes file and destroys Cloudinary asset', async () => {

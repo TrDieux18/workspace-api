@@ -1,3 +1,4 @@
+import { WsException } from '@nestjs/websockets';
 import { describe, expect, it, vi } from 'vitest';
 import { RealtimeEventsService } from '@/api/notifications/realtime-events.service';
 import { RealtimeGateway } from './realtime.gateway';
@@ -25,6 +26,7 @@ describe('RealtimeGateway', () => {
     const chatService = {
       sendMessage: vi.fn().mockResolvedValue({ id: 'msg-1', content: 'Hello' }),
       deleteMessage: vi.fn().mockResolvedValue({ ok: true, messageId: 'msg-1' }),
+      markAsRead: vi.fn().mockResolvedValue({ ok: true }),
     };
 
     const gateway = new RealtimeGateway(
@@ -133,5 +135,39 @@ describe('RealtimeGateway', () => {
         expect.objectContaining({ room: 'ws:ws-1', event: 'presence:updated' }),
       ]),
     );
+
+    realtimeEvents.emitWorkspaceChat('ws-1', {
+      action: 'pinned',
+      workspaceId: 'ws-1',
+      messageId: 'm-1',
+      isPinned: true,
+    });
+    expect(emittedToRoom).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ room: 'ws:ws-1', event: 'chat:pinned' }),
+      ]),
+    );
+  });
+
+  it('throttles excessive chat:send events per user with WsException', async () => {
+    const { gateway, realtimeEvents, makeSocket } = createDeps();
+    const { ticket } = await realtimeEvents.issueWsTicket('u-spam');
+    const client = makeSocket('sock-spam', ticket);
+    await gateway.handleConnection(client);
+    await gateway.handleWorkspaceJoin(client, { workspaceId: 'ws-1' });
+
+    for (let i = 0; i < 20; i++) {
+      await gateway.handleChatSend(client, {
+        workspaceId: 'ws-1',
+        content: `Message ${i}`,
+      });
+    }
+
+    await expect(
+      gateway.handleChatSend(client, {
+        workspaceId: 'ws-1',
+        content: 'Message 21 (spam)',
+      }),
+    ).rejects.toThrow(WsException);
   });
 });

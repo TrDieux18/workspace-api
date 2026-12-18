@@ -68,18 +68,30 @@ export class ChatService {
     @Optional() private readonly realtimeEvents?: RealtimeEventsService,
   ) {}
 
-  /** Lists workspace general chat history in chronological order with cursor pagination. */
+  /** Lists workspace general chat history in chronological order with cursor pagination & search. */
   async listMessages(
     workspaceId: string,
     userId: string,
     cursor?: string,
     limit = 50,
+    search?: string,
+    pinnedOnly = false,
   ) {
     await this.workspaceAccess.verifyAccess(workspaceId, userId);
 
     const safeLimit = Math.min(Math.max(limit || 50, 1), 100);
+    const trimmedSearch = search?.trim();
+    const where: Prisma.WorkspaceMessageWhereInput = {
+      workspaceId,
+      deletedAt: null,
+      ...(pinnedOnly ? { isPinned: true } : {}),
+      ...(trimmedSearch
+        ? { content: { contains: trimmedSearch, mode: 'insensitive' } }
+        : {}),
+    };
+
     const rows = await this.prisma.workspaceMessage.findMany({
-      where: { workspaceId, deletedAt: null },
+      where,
       include: { user: { select: MESSAGE_USER_SELECT } },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
@@ -92,6 +104,108 @@ export class ChatService {
     const nextCursor = hasMore && items.length > 0 ? items[0].id : null;
 
     return { items, nextCursor, hasMore };
+  }
+
+  /** Lists up to 10 most recent pinned messages in the workspace. */
+  async listPinnedMessages(workspaceId: string, userId: string) {
+    await this.workspaceAccess.verifyAccess(workspaceId, userId);
+
+    return this.prisma.workspaceMessage.findMany({
+      where: { workspaceId, deletedAt: null, isPinned: true },
+      include: { user: { select: MESSAGE_USER_SELECT } },
+      orderBy: { createdAt: 'desc' },
+      take: 10,
+    });
+  }
+
+  /** Returns persistent unread chat message count for the user inside a workspace. */
+  async getUnreadCount(workspaceId: string, userId: string) {
+    await this.workspaceAccess.verifyAccess(workspaceId, userId);
+
+    const member = await this.prisma.workspaceMember.findUnique({
+      where: { workspaceId_userId: { workspaceId, userId } },
+      select: { lastReadChatAt: true },
+    });
+
+    const unreadCount = await this.prisma.workspaceMessage.count({
+      where: {
+        workspaceId,
+        deletedAt: null,
+        userId: { not: userId },
+        ...(member?.lastReadChatAt
+          ? { createdAt: { gt: member.lastReadChatAt } }
+          : {}),
+      },
+    });
+
+    return { unreadCount };
+  }
+
+  /** Marks all messages in the workspace chat as read up to now for this user. */
+  async markAsRead(workspaceId: string, userId: string) {
+    await this.workspaceAccess.verifyAccess(workspaceId, userId);
+    const readAt = new Date();
+    await this.prisma.workspaceMember.updateMany({
+      where: { workspaceId, userId },
+      data: { lastReadChatAt: readAt },
+    });
+    return { ok: true, readAt: readAt.toISOString() };
+  }
+
+  /** Pins or unpins a workspace message (Owner, Admin, or SUPERADMIN only). */
+  async togglePinMessage(
+    workspaceId: string,
+    messageId: string,
+    userId: string,
+    explicitState?: boolean,
+  ) {
+    const workspace = await this.workspaceAccess.verifyAccess(
+      workspaceId,
+      userId,
+    );
+
+    const isWorkspaceAdmin =
+      workspace.ownerId === userId ||
+      workspace.members.some(
+        (m) => m.role === WorkspaceRole.owner || m.role === WorkspaceRole.admin,
+      );
+    if (!isWorkspaceAdmin) {
+      const actor = await this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { role: true },
+      });
+      if (actor?.role !== UserRole.SUPERADMIN) {
+        throw new ForbiddenException(
+          'Chỉ Owner hoặc Admin mới có quyền ghim tin nhắn',
+        );
+      }
+    }
+
+    const message = await this.prisma.workspaceMessage.findUnique({
+      where: { id: messageId },
+    });
+    if (!message || message.deletedAt || message.workspaceId !== workspaceId) {
+      throw new NotFoundException('Không tìm thấy tin nhắn');
+    }
+
+    const nextPinned =
+      typeof explicitState === 'boolean' ? explicitState : !message.isPinned;
+
+    const updated = await this.prisma.workspaceMessage.update({
+      where: { id: messageId },
+      data: { isPinned: nextPinned },
+      include: { user: { select: MESSAGE_USER_SELECT } },
+    });
+
+    this.realtimeEvents?.emitWorkspaceChat(workspaceId, {
+      action: 'pinned',
+      workspaceId,
+      messageId: updated.id,
+      isPinned: updated.isPinned,
+      message: updated,
+    });
+
+    return updated;
   }
 
   /** Persists a chat message (text, images, task refs), broadcasts it, and notifies @mentions. */
@@ -145,6 +259,15 @@ export class ChatService {
       messageId: created.id,
       message: created,
     });
+
+    if (this.prisma.workspaceMember?.updateMany) {
+      void this.prisma.workspaceMember
+        .updateMany({
+          where: { workspaceId, userId },
+          data: { lastReadChatAt: created.createdAt ?? new Date() },
+        })
+        .catch(() => undefined);
+    }
 
     if (this.notificationsService && trimmed) {
       void this.notifyChatMentions(

@@ -45,8 +45,14 @@ interface ChatTypingPayload {
  * - Real-time workspace chat (`chat:send`, `chat:delete`, `chat:typing`)
  * - Pub/Sub fan-out for notifications, activities/comments, chat, and presence
  */
+const CHAT_SEND_WINDOW_MS = 60_000;
+const CHAT_SEND_MAX = 20;
+const CHAT_TYPING_WINDOW_MS = 10_000;
+const CHAT_TYPING_MAX = 15;
+
 @WebSocketGateway({
   namespace: '/realtime',
+  maxHttpBufferSize: 1_000_000,
   cors: {
     origin: true,
     credentials: true,
@@ -69,6 +75,8 @@ export class RealtimeGateway
     Map<string, Set<string>>
   >();
   private readonly socketWorkspace = new Map<string, string>();
+  private readonly sendBuckets = new Map<string, number[]>();
+  private readonly typingBuckets = new Map<string, number[]>();
   private unsubscribeBus: (() => void) | null = null;
 
   constructor(
@@ -94,16 +102,18 @@ export class RealtimeGateway
             .to(this.workspaceRoom(event.workspaceId))
             .emit('activity:changed', event.payload);
           break;
-        case 'chat':
+        case 'chat': {
+          const eventName =
+            event.payload.action === 'deleted'
+              ? 'chat:deleted'
+              : event.payload.action === 'pinned'
+                ? 'chat:pinned'
+                : 'chat:message';
           this.server
             .to(this.workspaceRoom(event.workspaceId))
-            .emit(
-              event.payload.action === 'deleted'
-                ? 'chat:deleted'
-                : 'chat:message',
-              event.payload,
-            );
+            .emit(eventName, event.payload);
           break;
+        }
         case 'presence':
           this.server
             .to(this.workspaceRoom(event.workspaceId))
@@ -116,6 +126,8 @@ export class RealtimeGateway
   onModuleDestroy() {
     this.unsubscribeBus?.();
     this.unsubscribeBus = null;
+    this.sendBuckets.clear();
+    this.typingBuckets.clear();
   }
 
   async handleConnection(client: Socket) {
@@ -150,6 +162,15 @@ export class RealtimeGateway
     const userId = client.data?.userId as string | undefined;
     if (!userId) return;
     await this.detachSocketFromWorkspace(client, userId);
+
+    // Clean up rate-limit buckets once this user has no active sockets left
+    const stillConnected = Array.from(this.workspaceSockets.values()).some(
+      (userMap) => (userMap.get(userId)?.size ?? 0) > 0,
+    );
+    if (!stillConnected) {
+      this.sendBuckets.delete(userId);
+      this.typingBuckets.delete(userId);
+    }
   }
 
   @SubscribeMessage('workspace:join')
@@ -244,12 +265,30 @@ export class RealtimeGateway
       throw new WsException('Tin nhắn tối đa 2000 ký tự');
     }
 
+    if (!this.consumeRateLimit(this.sendBuckets, userId, CHAT_SEND_MAX, CHAT_SEND_WINDOW_MS)) {
+      throw new WsException('Bạn gửi tin nhắn quá nhanh, vui lòng thử lại sau ít giây');
+    }
+
     const message = await this.chatService.sendMessage(workspaceId, userId, {
       content,
       attachments,
       taskIds,
     });
     return { ok: true, message };
+  }
+
+  @SubscribeMessage('chat:read')
+  async handleChatRead(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: WorkspaceJoinPayload,
+  ) {
+    const userId = this.requireUserId(client);
+    const workspaceId =
+      payload?.workspaceId?.trim() || this.socketWorkspace.get(client.id);
+    if (!workspaceId) {
+      return { ok: false };
+    }
+    return this.chatService.markAsRead(workspaceId, userId);
   }
 
   @SubscribeMessage('chat:delete')
@@ -281,12 +320,33 @@ export class RealtimeGateway
     if (!workspaceId || this.socketWorkspace.get(client.id) !== workspaceId) {
       return;
     }
+    if (!this.consumeRateLimit(this.typingBuckets, userId, CHAT_TYPING_MAX, CHAT_TYPING_WINDOW_MS)) {
+      return;
+    }
 
     client.to(this.workspaceRoom(workspaceId)).emit('chat:typing', {
       workspaceId,
       userId,
       isTyping: Boolean(payload?.isTyping),
     });
+  }
+
+  private consumeRateLimit(
+    buckets: Map<string, number[]>,
+    key: string,
+    maxHits: number,
+    windowMs: number,
+  ): boolean {
+    const now = Date.now();
+    const cutoff = now - windowMs;
+    const recent = (buckets.get(key) || []).filter((ts) => ts > cutoff);
+    if (recent.length >= maxHits) {
+      buckets.set(key, recent);
+      return false;
+    }
+    recent.push(now);
+    buckets.set(key, recent);
+    return true;
   }
 
   private requireUserId(client: Socket): string {

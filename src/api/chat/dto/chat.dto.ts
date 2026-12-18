@@ -1,8 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
   IsInt,
   IsOptional,
   IsString,
@@ -83,4 +84,23 @@ export class ListWorkspaceMessagesQueryDto {
   @Min(1)
   @Max(100)
   limit?: number;
+
+  @ApiPropertyOptional({ description: 'Từ khóa tìm kiếm nội dung tin nhắn' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  search?: string;
+
+  @ApiPropertyOptional({ description: 'Chỉ lấy các tin nhắn đang được ghim' })
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true')
+  @IsBoolean()
+  pinnedOnly?: boolean;
+}
+
+export class TogglePinMessageDto {
+  @ApiPropertyOptional({ description: 'Trạng thái ghim mong muốn (mặc định đảo ngược)' })
+  @IsOptional()
+  @IsBoolean()
+  isPinned?: boolean;
 }

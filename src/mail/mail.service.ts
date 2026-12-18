@@ -47,39 +47,58 @@ export class MailService {
       return { sent: false, reason: 'RESEND_API_KEY not configured' };
     }
 
-    try {
-      const response = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${this.apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: this.fromEmail,
-          to: payload.to,
-          subject: payload.subject,
-          html: payload.html,
-        }),
-        signal: AbortSignal.timeout(10000),
-      });
+    const isTestEnv =
+      process.env.NODE_ENV === 'test' || process.env.VITEST === 'true';
+    const retryDelaysMs = isTestEnv ? [0, 0] : [250, 750];
+    let lastReason = 'Unknown error';
 
-      const body = (await response.json().catch(() => null)) as {
-        id?: string;
-        message?: string;
-      } | null;
+    for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+      try {
+        const response = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${this.apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: this.fromEmail,
+            to: payload.to,
+            subject: payload.subject,
+            html: payload.html,
+          }),
+          signal: AbortSignal.timeout(10000),
+        });
 
-      if (!response.ok) {
-        const reason = body?.message || `Resend HTTP ${response.status}`;
-        this.logger.warn(`Failed to send email via Resend: ${reason}`);
-        return { sent: false, reason };
+        const body = (await response.json().catch(() => null)) as {
+          id?: string;
+          message?: string;
+        } | null;
+
+        if (response.ok) {
+          return { sent: true, id: body?.id };
+        }
+
+        lastReason = body?.message || `Resend HTTP ${response.status}`;
+        const retryable = response.status === 429 || response.status >= 500;
+        if (!retryable || attempt >= retryDelaysMs.length) {
+          this.logger.warn(`Failed to send email via Resend: ${lastReason}`);
+          return { sent: false, reason: lastReason };
+        }
+      } catch (error) {
+        lastReason = error instanceof Error ? error.message : 'Unknown error';
+        if (attempt >= retryDelaysMs.length) {
+          this.logger.warn(`Resend delivery error: ${lastReason}`);
+          return { sent: false, reason: lastReason };
+        }
       }
 
-      return { sent: true, id: body?.id };
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : 'Unknown error';
-      this.logger.warn(`Resend delivery error: ${reason}`);
-      return { sent: false, reason };
+      const delayMs = retryDelaysMs[attempt];
+      if (delayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
     }
+
+    return { sent: false, reason: lastReason };
   }
 
   async sendWorkspaceInvitation(params: {
