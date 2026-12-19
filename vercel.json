@@ -1,0 +1,36 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "fluid": true,
+  "schedules": {
+    "task-deadlines": {
+      "schedule": "0 * * * *",
+      "timezone": "Asia/Ho_Chi_Minh",
+      "path": "/api/v1/cron-jobs/trigger/task-deadlines",
+      "requestMethod": "GET"
+    },
+    "semester-status-sync": {
+      "schedule": "5 0 * * *",
+      "timezone": "Asia/Ho_Chi_Minh",
+      "path": "/api/v1/cron-jobs/trigger/semester-status-sync",
+      "requestMethod": "GET"
+    },
+    "exam-schedule-reminder": {
+      "schedule": "0 7 * * *",
+      "timezone": "Asia/Ho_Chi_Minh",
+      "path": "/api/v1/cron-jobs/trigger/exam-schedule-reminder",
+      "requestMethod": "GET"
+    },
+    "weekly-digest": {
+      "schedule": "0 8 * * 1",
+      "timezone": "Asia/Ho_Chi_Minh",
+      "path": "/api/v1/cron-jobs/trigger/weekly-digest",
+      "requestMethod": "GET"
+    },
+    "notification-cleanup": {
+      "schedule": "0 2 * * 0",
+      "timezone": "Asia/Ho_Chi_Minh",
+      "path": "/api/v1/cron-jobs/trigger/notification-cleanup",
+      "requestMethod": "GET"
+    }
+  }
+}

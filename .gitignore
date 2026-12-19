@@ -92,3 +92,5 @@ Desktop.ini
 # Duplicate lockfiles (repo uses yarn.lock)
 package-lock.json
 pnpm-lock.yaml
+.vercel
+.env*

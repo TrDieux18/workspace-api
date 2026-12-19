@@ -1,19 +1,23 @@
+import { timingSafeEqual } from 'node:crypto';
 import {
   Body,
   Controller,
   Get,
+  Headers,
   Param,
   Patch,
   Post,
+  UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { IsBoolean, IsOptional } from 'class-validator';
 import { UserRole } from '@prisma/client';
+import { Public } from '@/decorators/public.decorator';
 import { JwtAuthGuard } from '@/guards/jwt-auth.guard';
 import { RolesGuard } from '@/guards/roles.guard';
 import { Roles } from '@/decorators/roles.decorator';
-import { CronJobsService } from './cron-jobs.service';
+import { type CronJobName, CronJobsService } from './cron-jobs.service';
 
 export class RunCronJobDto {
   @IsOptional()
@@ -28,6 +32,32 @@ export class RunCronJobDto {
 @Controller('cron-jobs')
 export class CronJobsController {
   constructor(private readonly cronJobsService: CronJobsService) {}
+
+  @Public()
+  @Get('trigger/:name')
+  @ApiOperation({ summary: 'Vercel Schedules trigger endpoint (xác thực CRON_SECRET)' })
+  async triggerScheduled(
+    @Param('name') name: string,
+    @Headers('authorization') authorization?: string,
+  ) {
+    const secret = process.env.CRON_SECRET?.trim();
+    const expected = secret ? `Bearer ${secret}` : '';
+    const provided = authorization ?? '';
+    const isMatch =
+      Boolean(secret) &&
+      provided.length === expected.length &&
+      timingSafeEqual(Buffer.from(provided), Buffer.from(expected));
+
+    if (!isMatch) {
+      throw new UnauthorizedException('Invalid cron secret');
+    }
+
+    const result = await this.cronJobsService.executeJob(
+      name as CronJobName,
+      'schedule',
+    );
+    return { ok: true, name, result };
+  }
 
   @Get()
   @ApiOperation({ summary: 'Danh sách cron jobs và trạng thái chạy (SUPERADMIN/CNBM)' })

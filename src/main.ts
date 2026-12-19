@@ -94,8 +94,9 @@ async function bootstrap() {
   // 10. Kích hoạt Scalar API
   setupOpenApi(app);
 
-  const port = configService.get<number>('app.port', 3000);
-  await app.listen(port);
+  const port =
+    Number(process.env.PORT) || configService.get<number>('app.port', 3000);
+  await app.listen(port, '0.0.0.0');
 
   console.log(`🚀 Server đang chạy tại: http://localhost:${port}/${apiPrefix}/v1`);
   console.log(`📚 Scalar sẵn sàng tại: http://localhost:${port}/api-docs`);

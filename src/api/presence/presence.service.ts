@@ -34,6 +34,7 @@ export class PresenceService implements OnModuleInit, OnModuleDestroy {
       this.sweepTimer = setInterval(() => {
         void this.sweepExpired();
       }, PRESENCE_SWEEP_INTERVAL_MS);
+      this.sweepTimer.unref?.();
     }
   }
 

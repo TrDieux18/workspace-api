@@ -1,0 +1,10 @@
+node_modules
+dist
+.git
+.env
+.env.*
+.vercel
+graphify-out
+test
+coverage
+*.log
