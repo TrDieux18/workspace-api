@@ -2,13 +2,27 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { CacheService } from '@/cache/cache.service';
 import { PrismaService } from '@/prisma/prisma.service';
-import { WorkspaceMemberStatus, WorkspaceRole } from '@prisma/client';
+import { Prisma, WorkspaceMemberStatus, WorkspaceRole } from '@prisma/client';
+
+const ACCESS_CACHE_TTL_SECONDS = 30;
+type WorkspaceWithMembers = Prisma.WorkspaceGetPayload<{
+  include: { members: true };
+}>;
 
 @Injectable()
 export class WorkspaceAccessService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly cacheService?: CacheService,
+  ) {}
+
+  async invalidateWorkspace(workspaceId: string) {
+    await this.cacheService?.delByPrefix?.(`ws:access:${workspaceId}:`);
+  }
 
   /** Verifies that the user owns or is an active member of the workspace. */
   async verifyAccess(workspaceId: string, userId: string) {
@@ -56,7 +70,16 @@ export class WorkspaceAccessService {
     return workspace;
   }
 
-  private async findWorkspaceWithMember(workspaceId: string, userId: string) {
+  private async findWorkspaceWithMember(
+    workspaceId: string,
+    userId: string,
+  ): Promise<WorkspaceWithMembers> {
+    const cacheKey = `ws:access:${workspaceId}:${userId}`;
+    const cached = await this.cacheService?.get<WorkspaceWithMembers>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     const workspace = await this.prisma.workspace.findUnique({
       where: { id: workspaceId },
       include: {
@@ -69,6 +92,9 @@ export class WorkspaceAccessService {
     if (!workspace) {
       throw new NotFoundException('Không tìm thấy workspace');
     }
+
+    // pt: 30s access cache eliminates 1 DB lookup per workspace/task/chat call
+    void this.cacheService?.set?.(cacheKey, workspace, ACCESS_CACHE_TTL_SECONDS);
 
     return workspace;
   }

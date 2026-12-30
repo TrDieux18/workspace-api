@@ -447,7 +447,7 @@ export class AuthService {
   }
 
   async updateProfile(userId: string, dto: UpdateProfileDto) {
-    return this.prisma.user.update({
+    const updated = await this.prisma.user.update({
       where: { id: userId },
       data: {
         ...(dto.name !== undefined && { name: dto.name }),
@@ -473,6 +473,8 @@ export class AuthService {
         updatedAt: true,
       },
     });
+    await this.cacheService?.del(`auth:user:${userId}`);
+    return updated;
   }
 
   async changePassword(userId: string, dto: ChangePasswordDto) {

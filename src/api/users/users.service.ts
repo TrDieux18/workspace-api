@@ -4,7 +4,9 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { CacheService } from '@/cache/cache.service';
 import { PrismaService } from '@/prisma/prisma.service';
 import {
   Prisma,
@@ -90,7 +92,10 @@ function normalizeHeader(input: string): string {
 
 @Injectable()
 export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly cacheService?: CacheService,
+  ) {}
 
   async findAll(query: QueryUserDto) {
     const page = query.page ?? 1;
@@ -301,7 +306,7 @@ export class UsersService {
       }
     }
 
-    return this.prisma.user.update({
+    const updated = await this.prisma.user.update({
       where: { id },
       data: {
         ...(dto.name !== undefined && { name: dto.name.trim() }),
@@ -316,6 +321,8 @@ export class UsersService {
       },
       select: USER_SAFE_SELECT,
     });
+    await this.cacheService?.del(`auth:user:${id}`);
+    return updated;
   }
 
   async toggleActive(id: string, actorId: string, actorRole: UserRole) {
@@ -335,11 +342,13 @@ export class UsersService {
       throw new ForbiddenException('Bạn không có quyền thay đổi trạng thái người dùng này');
     }
 
-    return this.prisma.user.update({
+    const updated = await this.prisma.user.update({
       where: { id },
       data: { isActive: !target.isActive },
       select: USER_SAFE_SELECT,
     });
+    await this.cacheService?.del(`auth:user:${id}`);
+    return updated;
   }
 
   async remove(id: string, actorId: string, actorRole: UserRole) {
@@ -360,6 +369,7 @@ export class UsersService {
     }
 
     await this.prisma.user.delete({ where: { id } });
+    await this.cacheService?.del(`auth:user:${id}`);
     return {
       success: true,
       message: 'Xóa người dùng thành công',

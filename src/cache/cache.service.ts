@@ -124,6 +124,26 @@ export class CacheService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** Fetches multiple cache keys in a single Redis MGET round-trip. */
+  async mget<T = unknown>(keys: string[]): Promise<Array<T | null>> {
+    if (!this.isAvailable() || !this.client || keys.length === 0) {
+      return keys.map(() => null);
+    }
+    try {
+      const rawValues = await this.client.mget(...keys);
+      return rawValues.map((raw) => {
+        if (raw === null || raw === undefined) return null;
+        try {
+          return JSON.parse(raw) as T;
+        } catch {
+          return null;
+        }
+      });
+    } catch {
+      return keys.map(() => null);
+    }
+  }
+
   async set(
     key: string,
     value: unknown,

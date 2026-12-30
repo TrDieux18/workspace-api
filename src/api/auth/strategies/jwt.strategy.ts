@@ -45,24 +45,55 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       ? authHeader.slice(7).trim()
       : undefined;
 
+    const userCacheKey = `auth:user:${payload.sub}`;
+    let cachedUser: Record<string, unknown> | null = null;
+
     if (this.cacheService) {
-      if (rawToken) {
-        const tokenHash = createHash('sha256').update(rawToken).digest('hex');
-        const revoked = await this.cacheService.get<string>(
-          `auth:blacklist:${tokenHash}`,
-        );
-        if (revoked) {
-          throw new UnauthorizedException('Phiên đăng nhập đã đăng xuất');
+      const blacklistKey = rawToken
+        ? `auth:blacklist:${createHash('sha256').update(rawToken).digest('hex')}`
+        : null;
+      const revokedBeforeKey = `auth:revoked-before:${payload.sub}`;
+
+      let revoked: string | null = null;
+      let revokedBefore: string | null = null;
+
+      if (typeof this.cacheService.mget === 'function') {
+        const keys = blacklistKey
+          ? [blacklistKey, revokedBeforeKey, userCacheKey]
+          : [revokedBeforeKey, userCacheKey];
+        const results = await this.cacheService.mget<unknown>(keys);
+        if (blacklistKey) {
+          revoked = results[0] as string | null;
+          revokedBefore = results[1] as string | null;
+          cachedUser = results[2] as Record<string, unknown> | null;
+        } else {
+          revokedBefore = results[0] as string | null;
+          cachedUser = results[1] as Record<string, unknown> | null;
         }
+      } else {
+        // Fallback for unit-test mocks that only stub cacheService.get()
+        const [r, rb, u] = await Promise.all([
+          blacklistKey ? this.cacheService.get<string>(blacklistKey) : null,
+          this.cacheService.get<string>(revokedBeforeKey),
+          this.cacheService.get<Record<string, unknown>>(userCacheKey),
+        ]);
+        revoked = r;
+        revokedBefore = rb;
+        cachedUser = u;
       }
 
-      const revokedBefore = await this.cacheService.get<string>(
-        `auth:revoked-before:${payload.sub}`,
-      );
+      if (revoked) {
+        throw new UnauthorizedException('Phiên đăng nhập đã đăng xuất');
+      }
+
       if (revokedBefore && payload.iat && payload.iat < Number(revokedBefore)) {
         throw new UnauthorizedException(
           'Phiên đăng nhập đã hết hiệu lực, vui lòng đăng nhập lại',
         );
+      }
+
+      if (cachedUser && cachedUser.isActive === true) {
+        return cachedUser;
       }
     }
 
@@ -88,6 +119,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     if (!user || !user.isActive) {
       throw new UnauthorizedException('Tài khoản không hợp lệ hoặc đã bị vô hiệu hóa');
     }
+
+    // pt: 60s user profile cache cuts 1 DB round-trip per API request; revocation still checked live in Redis
+    void this.cacheService?.set?.(userCacheKey, user, 60);
 
     return user;
   }
