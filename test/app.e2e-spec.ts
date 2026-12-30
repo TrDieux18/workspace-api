@@ -320,7 +320,7 @@ describe('API Gateway Integration & FE OpenAPI Contract (e2e)', () => {
     await request(app.getHttpServer())
       .get('/api/v1/users')
       .set('Authorization', `Bearer ${tokens.GV}`)
-      .expect(200);
+      .expect(403);
 
     const cnbmCronRes = await request(app.getHttpServer())
       .get('/api/v1/cron-jobs')
